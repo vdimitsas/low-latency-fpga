@@ -4,8 +4,8 @@
 // Synthesis harness. NOT design RTL and NOT part of the pipeline.
 //
 // dedup_egress holds a register inside it, so a standalone synthesis does have
-// register to register paths. But the comparator tree is fed from the input
-// port, and the drop feeds in_ready and out_valid, which are output ports.
+// register to register paths. But the checksum fold and the comparator tree
+// are fed from the input ports, and the drop feeds out_valid, an output port.
 // Without a harness those two ends have no assumed I/O budget and are not
 // timed, so the numbers would cover only the internal paths.
 //
@@ -42,8 +42,14 @@ module dedup_egress_sta_harness #(
     output logic              out_eop,
     output logic [$clog2(DATA_W/8)-1:0] out_byte_cnt,
 
-    input  logic              cmpl_valid,
-    input  logic [SEQ_W-1:0]  cmpl_seq
+    input  logic              skip_checksum_check,
+    input  logic              acc_sum_valid,
+    input  logic [25:0]       acc_sum,
+
+    output logic              cmpl_valid,
+    output logic [SEQ_W-1:0]  cmpl_seq,
+    output logic              fail_valid,
+    output logic [SEQ_W-1:0]  fail_seq
 );
 
     localparam int BYTE_CNT_W = $clog2(DATA_W/8);
@@ -59,8 +65,9 @@ module dedup_egress_sta_harness #(
     logic              in_seq_valid_q;
     logic [BYTE_CNT_W-1:0] in_byte_cnt_q;
     logic              out_ready_q;
-    logic              cmpl_valid_q;
-    logic [SEQ_W-1:0]  cmpl_seq_q;
+    logic              skip_checksum_check_q;
+    logic              acc_sum_valid_q;
+    logic [25:0]       acc_sum_q;
 
     always_ff @(posedge clk) begin
         if (!rst_n) begin
@@ -72,8 +79,9 @@ module dedup_egress_sta_harness #(
             in_seq_valid_q <= '0;
             in_byte_cnt_q  <= '0;
             out_ready_q  <= '0;
-            cmpl_valid_q <= '0;
-            cmpl_seq_q   <= '0;
+            skip_checksum_check_q <= '0;
+            acc_sum_valid_q       <= '0;
+            acc_sum_q             <= '0;
         end else begin
             in_valid_q   <= in_valid;
             in_data_q    <= in_data;
@@ -83,8 +91,9 @@ module dedup_egress_sta_harness #(
             in_seq_valid_q <= in_seq_valid;
             in_byte_cnt_q  <= in_byte_cnt;
             out_ready_q  <= out_ready;
-            cmpl_valid_q <= cmpl_valid;
-            cmpl_seq_q   <= cmpl_seq;
+            skip_checksum_check_q <= skip_checksum_check;
+            acc_sum_valid_q       <= acc_sum_valid;
+            acc_sum_q             <= acc_sum;
         end
     end
 
@@ -99,6 +108,10 @@ module dedup_egress_sta_harness #(
     logic              dut_out_eop;
     logic              dut_out_seq_valid;
     logic [BYTE_CNT_W-1:0] dut_out_byte_cnt;
+    logic              dut_cmpl_valid;
+    logic [SEQ_W-1:0]  dut_cmpl_seq;
+    logic              dut_fail_valid;
+    logic [SEQ_W-1:0]  dut_fail_seq;
 
     dedup_egress #(
         .DATA_W    (DATA_W),
@@ -126,8 +139,14 @@ module dedup_egress_sta_harness #(
         .out_seq_valid (dut_out_seq_valid),
         .out_byte_cnt  (dut_out_byte_cnt),
 
-        .cmpl_valid (cmpl_valid_q),
-        .cmpl_seq   (cmpl_seq_q)
+        .skip_checksum_check (skip_checksum_check_q),
+        .acc_sum_valid       (acc_sum_valid_q),
+        .acc_sum             (acc_sum_q),
+
+        .cmpl_valid (dut_cmpl_valid),
+        .cmpl_seq   (dut_cmpl_seq),
+        .fail_valid (dut_fail_valid),
+        .fail_seq   (dut_fail_seq)
     );
 
     // -------------------------------------------------------------------------
@@ -143,6 +162,10 @@ module dedup_egress_sta_harness #(
             out_eop   <= '0;
             out_seq_valid <= '0;
             out_byte_cnt  <= '0;
+            cmpl_valid    <= '0;
+            cmpl_seq      <= '0;
+            fail_valid    <= '0;
+            fail_seq      <= '0;
         end else begin
             in_ready  <= dut_in_ready;
             out_valid <= dut_out_valid;
@@ -152,6 +175,10 @@ module dedup_egress_sta_harness #(
             out_eop   <= dut_out_eop;
             out_seq_valid <= dut_out_seq_valid;
             out_byte_cnt  <= dut_out_byte_cnt;
+            cmpl_valid    <= dut_cmpl_valid;
+            cmpl_seq      <= dut_cmpl_seq;
+            fail_valid    <= dut_fail_valid;
+            fail_seq      <= dut_fail_seq;
         end
     end
 

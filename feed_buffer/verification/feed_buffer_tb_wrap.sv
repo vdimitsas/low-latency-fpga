@@ -28,6 +28,7 @@ module feed_buffer_tb_wrap #(
     input  logic [N_FEEDS-1:0]        in_sop,
     input  logic [N_FEEDS-1:0]        in_eop,
     input  logic [N_FEEDS*$clog2(DATA_W/8)-1:0] in_byte_cnt_flat,
+    input  logic [N_FEEDS*19-1:0]     in_beat_sum_flat,
 
     output logic [N_FEEDS-1:0]        out_valid,
     input  logic [N_FEEDS-1:0]        out_ready,
@@ -37,6 +38,7 @@ module feed_buffer_tb_wrap #(
     output logic [N_FEEDS-1:0]        out_sop,
     output logic [N_FEEDS-1:0]        out_eop,
     output logic [N_FEEDS*$clog2(DATA_W/8)-1:0] out_byte_cnt_flat,
+    output logic [N_FEEDS*19-1:0]     out_beat_sum_flat,
 
     input  logic [N_FEEDS-1:0]        invalidate_feed
 );
@@ -49,6 +51,12 @@ module feed_buffer_tb_wrap #(
     logic [N_FEEDS-1:0][DATA_W-1:0]     out_data;
     logic [N_FEEDS-1:0][SEQ_W-1:0]      out_seq;
     logic [N_FEEDS-1:0][BYTE_CNT_W-1:0] out_byte_cnt;
+    logic [N_FEEDS-1:0][18:0]           in_beat_sum;
+    logic [N_FEEDS-1:0][18:0]           out_beat_sum;
+
+    // packed arrays are contiguous, so these copy bit for bit
+    assign in_beat_sum       = in_beat_sum_flat;
+    assign out_beat_sum_flat = out_beat_sum;
 
     always_comb begin
         for (int f = 0; f < N_FEEDS; f++) begin
@@ -83,6 +91,7 @@ module feed_buffer_tb_wrap #(
         .in_sop          (in_sop),
         .in_eop          (in_eop),
         .in_byte_cnt     (in_byte_cnt),
+        .in_beat_sum     (in_beat_sum),
 
         .out_valid       (out_valid),
         .out_ready       (out_ready),
@@ -92,6 +101,7 @@ module feed_buffer_tb_wrap #(
         .out_sop         (out_sop),
         .out_eop         (out_eop),
         .out_byte_cnt    (out_byte_cnt),
+        .out_beat_sum    (out_beat_sum),
 
         .invalidate_feed (invalidate_feed)
     );

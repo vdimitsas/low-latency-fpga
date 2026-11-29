@@ -7,7 +7,7 @@
 #     sticky requires |serve_feed_q, so the very first pick is fully
 #     unbiased fix/lowest-index selection, no "index race" artifact.
 #  2. sticky = |serve_feed_q && !serve_eop_q &&
-#              !(|(invalidate_feed_q & ~eff_valid))
+#              !(|(invalidate_feed_q & ~sel_input_valid))
 #     True atomicity: holds through the ENTIRE confirm cycle (so
 #     invalidate_feed's live check still matches serve_feed and
 #     fires correctly), releases exactly ONE cycle after confirm
@@ -38,7 +38,7 @@
 #     skid_valid, LIVE serve_feed, LIVE out_ready. No lag anywhere.
 #  9. Fix preference applies ONLY at the exact cycle sticky is
 #     false — identical rule to normal picking (fix first, then
-#     lowest eff_valid index).
+#     lowest sel_input_valid index).
 # ===============================================================
 import random
 import cocotb
@@ -46,6 +46,11 @@ from cocotb.clock import Clock
 from cocotb.triggers import RisingEdge, ClockCycles, Timer, ReadOnly
 from arb_common import (NUM_FEEDS, HICCUP_CYCLES, DATA_W, SEQ_W, FULL,
                         BYTE_CNT_W, BYTE_CNT_MAX)
+
+# The beat sum has its own generator, so the stimulus the rest of the test
+# draws from the global one stays the same.
+BEAT_SUM_W = 19
+BEAT_SUM_RNG = random.Random(0xBEA7)
 
 ARM_CNT = HICCUP_CYCLES - 3
 
@@ -74,6 +79,7 @@ class Stim:
         self.feed_seq   = [0] * NUM_FEEDS
         self.feed_seq_valid = 0
         self.feed_byte_cnt  = [BYTE_CNT_MAX] * NUM_FEEDS
+        self.feed_beat_sum  = [0] * NUM_FEEDS
         self.out_ready  = 1
         self.fix_avail  = 0
 
@@ -92,6 +98,7 @@ class Stim:
             if random.random() < 0.5:
                 s.feed_seq_valid |= (1 << i)
             s.feed_byte_cnt[i] = random.randint(0, BYTE_CNT_MAX)
+            s.feed_beat_sum[i] = BEAT_SUM_RNG.getrandbits(BEAT_SUM_W)
             if random.random() < 0.25:
                 s.fix_avail |= (1 << i)
         s.out_ready = 1 if random.random() < 0.7 else 0
@@ -115,6 +122,10 @@ def drive(dut, s):
     for i in range(NUM_FEEDS):
         bflat |= (s.feed_byte_cnt[i] & ((1 << BYTE_CNT_W) - 1)) << (i * BYTE_CNT_W)
     dut.feed_byte_cnt_flat.value = bflat
+    sumflat = 0
+    for i in range(NUM_FEEDS):
+        sumflat |= s.feed_beat_sum[i] << (i * BEAT_SUM_W)
+    dut.feed_beat_sum_flat.value = sumflat
 
 
 # ---------------------------------------------------------------
@@ -130,6 +141,7 @@ class Golden:
         self.serve_data_q  = 0
         self.serve_seq_valid_q = 0
         self.serve_byte_cnt_q  = 0
+        self.serve_beat_sum_q  = 0
         self.skid_valid = 0
         self.skid_data  = [0] * NUM_FEEDS
         self.skid_sop   = 0
@@ -137,6 +149,7 @@ class Golden:
         self.skid_seq   = [0] * NUM_FEEDS
         self.skid_seq_valid = 0
         self.skid_byte_cnt  = [0] * NUM_FEEDS
+        self.skid_beat_sum  = [0] * NUM_FEEDS
         self.hiccup_cnt      = 0
         self.invalidate_q      = 0   # per-feed, one-hot when armed
         self.invalidate_feed_q = 0   # per-feed, faithful 1-cycle delay
@@ -144,36 +157,39 @@ class Golden:
     def step(self, s):
         NF = NUM_FEEDS
 
-        # ---- eff_view ----
-        eff_valid = [0] * NF
-        eff_sop   = [0] * NF
-        eff_eop   = [0] * NF
-        eff_seq   = [0] * NF
-        eff_data  = [0] * NF
-        eff_seq_valid = [0] * NF
-        eff_byte_cnt  = [0] * NF
+        # ---- sel_input_mux ----
+        sel_input_valid = [0] * NF
+        sel_input_sop   = [0] * NF
+        sel_input_eop   = [0] * NF
+        sel_input_seq   = [0] * NF
+        sel_input_data  = [0] * NF
+        sel_input_seq_valid = [0] * NF
+        sel_input_byte_cnt  = [0] * NF
+        sel_input_beat_sum  = [0] * NF
         for i in range(NF):
             if bit(self.skid_valid, i):
-                eff_valid[i] = 1
-                eff_sop[i]   = bit(self.skid_sop, i)
-                eff_eop[i]   = bit(self.skid_eop, i)
-                eff_seq[i]   = self.skid_seq[i]
-                eff_data[i]  = self.skid_data[i]
-                eff_seq_valid[i] = bit(self.skid_seq_valid, i)
-                eff_byte_cnt[i]  = self.skid_byte_cnt[i]
+                sel_input_valid[i] = 1
+                sel_input_sop[i]   = bit(self.skid_sop, i)
+                sel_input_eop[i]   = bit(self.skid_eop, i)
+                sel_input_seq[i]   = self.skid_seq[i]
+                sel_input_data[i]  = self.skid_data[i]
+                sel_input_seq_valid[i] = bit(self.skid_seq_valid, i)
+                sel_input_byte_cnt[i]  = self.skid_byte_cnt[i]
+                sel_input_beat_sum[i]  = self.skid_beat_sum[i]
             else:
-                eff_valid[i] = bit(s.feed_valid, i)
-                eff_sop[i]   = bit(s.feed_sop, i)
-                eff_eop[i]   = bit(s.feed_eop, i)
-                eff_seq[i]   = s.feed_seq[i]
-                eff_data[i]  = s.feed_data[i]
-                eff_seq_valid[i] = bit(s.feed_seq_valid, i)
-                eff_byte_cnt[i]  = s.feed_byte_cnt[i]
+                sel_input_valid[i] = bit(s.feed_valid, i)
+                sel_input_sop[i]   = bit(s.feed_sop, i)
+                sel_input_eop[i]   = bit(s.feed_eop, i)
+                sel_input_seq[i]   = s.feed_seq[i]
+                sel_input_data[i]  = s.feed_data[i]
+                sel_input_seq_valid[i] = bit(s.feed_seq_valid, i)
+                sel_input_byte_cnt[i]  = s.feed_byte_cnt[i]
+                sel_input_beat_sum[i]  = s.feed_beat_sum[i]
 
         # ---- serve_mux ----
         confirmed_dead = 0
         for i in range(NF):
-            if bit(self.invalidate_feed_q, i) and not eff_valid[i]:
+            if bit(self.invalidate_feed_q, i) and not sel_input_valid[i]:
                 confirmed_dead = 1
 
         sticky = (self.serve_feed_q != 0) and (not self.serve_eop_q) \
@@ -188,28 +204,30 @@ class Golden:
                     picked = True
             if not picked:
                 for i in range(NF):
-                    if not picked and eff_valid[i]:
+                    if not picked and sel_input_valid[i]:
                         serve_feed = (1 << i)
                         picked = True
             # else: nothing found -> serve_feed stays serve_feed_q
             # unchanged (lesson 4) — NOT reset to 0
 
-        serve_valid_c = 1 if (serve_feed & sum(eff_valid[i] << i
+        serve_valid_c = 1 if (serve_feed & sum(sel_input_valid[i] << i
                               for i in range(NF))) else 0
-        serve_sop_c = 1 if (serve_feed & sum(eff_sop[i] << i
+        serve_sop_c = 1 if (serve_feed & sum(sel_input_sop[i] << i
                             for i in range(NF))) else 0
-        serve_eop_c = 1 if (serve_feed & sum(eff_eop[i] << i
+        serve_eop_c = 1 if (serve_feed & sum(sel_input_eop[i] << i
                             for i in range(NF))) else 0
         serve_seq_c  = 0
         serve_data_c = 0
         serve_seq_valid_c = 0
         serve_byte_cnt_c  = 0
+        serve_beat_sum_c  = 0
         for i in range(NF):
             if bit(serve_feed, i):
-                serve_seq_c  = eff_seq[i]
-                serve_data_c = eff_data[i]
-                serve_seq_valid_c = eff_seq_valid[i]
-                serve_byte_cnt_c  = eff_byte_cnt[i]
+                serve_seq_c  = sel_input_seq[i]
+                serve_data_c = sel_input_data[i]
+                serve_seq_valid_c = sel_input_seq_valid[i]
+                serve_byte_cnt_c  = sel_input_byte_cnt[i]
+                serve_beat_sum_c  = sel_input_beat_sum[i]
 
         # ---- in_ready (combinational, current skid_valid, live
         #      serve_feed/out_ready) ----
@@ -228,6 +246,7 @@ class Golden:
         skid_seq_nxt   = list(self.skid_seq)
         skid_seq_valid_nxt = self.skid_seq_valid
         skid_byte_cnt_nxt  = list(self.skid_byte_cnt)
+        skid_beat_sum_nxt  = list(self.skid_beat_sum)
 
         for i in range(NF):
             occupied   = bit(self.skid_valid, i)
@@ -250,6 +269,7 @@ class Golden:
                         else:
                             skid_seq_valid_nxt &= ~(1 << i)
                         skid_byte_cnt_nxt[i] = s.feed_byte_cnt[i]
+                        skid_beat_sum_nxt[i] = s.feed_beat_sum[i]
                     else:
                         skid_valid_nxt &= ~(1 << i)
                 # else: occupied, not served -> hold (default)
@@ -271,6 +291,7 @@ class Golden:
                     else:
                         skid_seq_valid_nxt &= ~(1 << i)
                     skid_byte_cnt_nxt[i] = s.feed_byte_cnt[i]
+                    skid_beat_sum_nxt[i] = s.feed_beat_sum[i]
 
         skid_valid_nxt &= FULL
         skid_sop_nxt   &= FULL
@@ -320,6 +341,7 @@ class Golden:
         out_seq   = self.serve_seq_q
         out_seq_valid = self.serve_seq_valid_q
         out_byte_cnt  = self.serve_byte_cnt_q
+        out_beat_sum  = self.serve_beat_sum_q
         out_sop   = self.serve_sop_q
         out_eop   = self.serve_eop_q
         out_feed  = encode(self.serve_feed_q)
@@ -338,11 +360,13 @@ class Golden:
             serve_data_q  = serve_data_c,
             serve_seq_valid_q = serve_seq_valid_c,
             serve_byte_cnt_q  = serve_byte_cnt_c,
+            serve_beat_sum_q  = serve_beat_sum_c,
             skid_valid = skid_valid_nxt, skid_data = skid_data_nxt,
             skid_sop = skid_sop_nxt, skid_eop = skid_eop_nxt,
             skid_seq = skid_seq_nxt,
             skid_seq_valid = skid_seq_valid_nxt,
             skid_byte_cnt = skid_byte_cnt_nxt,
+            skid_beat_sum = skid_beat_sum_nxt,
             hiccup_cnt = hiccup_cnt_committed,
             invalidate_q = invalidate_q_nxt,
             invalidate_feed_q = invalidate_feed_q_nxt,
@@ -352,6 +376,7 @@ class Golden:
             in_ready=in_ready, invalidate_feed=invalidate_feed,
             out_valid=out_valid, out_data=out_data, out_seq=out_seq,
             out_seq_valid=out_seq_valid, out_byte_cnt=out_byte_cnt,
+            out_beat_sum=out_beat_sum,
             out_sop=out_sop, out_eop=out_eop, out_feed=out_feed,
             fix_served_valid=fix_served_valid,
             fix_served_feed=fix_served_feed,
@@ -367,6 +392,7 @@ class Golden:
         self.serve_data_q  = n['serve_data_q']
         self.serve_seq_valid_q = n['serve_seq_valid_q']
         self.serve_byte_cnt_q  = n['serve_byte_cnt_q']
+        self.serve_beat_sum_q  = n['serve_beat_sum_q']
         self.skid_valid = n['skid_valid']
         self.skid_data  = n['skid_data']
         self.skid_sop   = n['skid_sop']
@@ -374,6 +400,7 @@ class Golden:
         self.skid_seq   = n['skid_seq']
         self.skid_seq_valid = n['skid_seq_valid']
         self.skid_byte_cnt  = n['skid_byte_cnt']
+        self.skid_beat_sum  = n['skid_beat_sum']
         self.hiccup_cnt = n['hiccup_cnt']
         self.invalidate_q      = n['invalidate_q']
         self.invalidate_feed_q = n['invalidate_feed_q']
@@ -415,6 +442,7 @@ async def test_random_full_golden(dut):
             out_seq=int(dut.out_seq.value),
             out_seq_valid=int(dut.out_seq_valid.value),
             out_byte_cnt=int(dut.out_byte_cnt.value),
+            out_beat_sum=int(dut.out_beat_sum.value),
             out_sop=int(dut.out_sop.value),
             out_eop=int(dut.out_eop.value),
             out_feed=int(dut.out_feed.value),
@@ -425,7 +453,8 @@ async def test_random_full_golden(dut):
         keys = ["in_ready", "invalidate_feed", "fix_served_valid"]
         if exp["out_valid"]:
             keys += ["out_valid", "out_data", "out_seq", "out_sop",
-                     "out_eop", "out_feed", "out_seq_valid", "out_byte_cnt"]
+                     "out_eop", "out_feed", "out_seq_valid", "out_byte_cnt",
+                     "out_beat_sum"]
         else:
             keys += ["out_valid"]
         if exp["fix_served_valid"]:

@@ -1,88 +1,59 @@
-"""Test 6: a completion arriving part way through a packet.
+"""Test 6: a copy cut part way through.
 
-A copy is part way through this block when its twin completes. From that cycle
-on its remaining beats are dropped, leaving a partial copy at the output.
+A copy's first beats go out before its sequence number has arrived, because
+they carry in_seq_valid low and cannot be compared. Once the beat with the
+sequence number arrives, it and every later beat match the table and are
+dropped. That leaves a partial copy at the output.
 
-Ordering makes this rare in the real pipeline. The arbiter serves one packet at
-a time, so a copy and its twin cannot overlap, and the completion for the twin
-normally lands before the copy starts. It is tested anyway, because the block
-must not depend on that ordering holding.
-
-The beats are driven by hand, one per cycle, so they go back to back with no
-gap. step reads the DUT after the clock edge, so entry i of samples is the
-output for beat i.
+The packet after it must then pass normally, even though its own first beats
+still carry the dead copy's seq.
 """
 
 import cocotb
 
-from dedup_egress_common import DedupEgressTB
+from dedup_egress_common import DedupEgressTB, empty_cycles, send_packet
 
 
 @cocotb.test()
-async def test_kill_mid_packet(dut):
-    """The packet dies on beat 2 of 5 and never recovers."""
+async def test_tail_dropped_once_seq_arrives(dut):
+    """The copy's seq arrives on beat 2 of 5, and beats 2 to 4 are dropped."""
     tb = DedupEgressTB(dut)
     await tb.start()
 
     seq = 0x6060
-    beats = 5
-    kill_on = 2
-    samples = []
 
-    for i in range(beats):
-        tb.present(
-            seq=seq,
-            data=0xC0 + i,
-            sop=1 if i == 0 else 0,
-            eop=1 if i == beats - 1 else 0,
-        )
-        if i == kill_on:
-            tb.complete(seq)
+    await send_packet(tb, seq=seq, beats=3, verdict="pass")
+    await empty_cycles(tb)
+    before = len(tb.delivered)
 
-        samples.append(await tb.step())
+    await send_packet(tb, seq=seq, beats=5, data_base=0xC0,
+                      seq_valid_from=2, stale_seq=seq)
+    await empty_cycles(tb)
 
-    for i in range(beats):
-        got = samples[i]
-        if i < kill_on:
-            assert got["out_valid"] == 1, f"beat {i} dropped before the kill"
-        else:
-            assert got["out_valid"] == 0, (
-                f"beat {i} was forwarded after the packet completed elsewhere"
-            )
+    cut = tb.delivered[before:]
+    assert len(cut) == 2, f"{len(cut)} beats of the copy got out, expected 2"
+    assert cut[0]["data"] == 0xC0, "the copy's first beat is missing"
+    assert cut[1]["data"] == 0xC1, "the copy's second beat is missing"
 
 
 @cocotb.test()
 async def test_next_packet_is_unaffected(dut):
-    """After the kill, the stream must carry its next packet normally."""
+    """After the cut copy, the stream carries its next packet normally."""
     tb = DedupEgressTB(dut)
     await tb.start()
 
     dead = 0x6161
     alive = 0x6262
 
-    for i in range(4):
-        tb.present(
-            seq=dead,
-            data=0xD0 + i,
-            sop=1 if i == 0 else 0,
-            eop=1 if i == 3 else 0,
-        )
-        if i == 1:
-            tb.complete(dead)
-        await tb.step()
+    await send_packet(tb, seq=dead, beats=3, verdict="pass")
+    await send_packet(tb, seq=dead, beats=4, data_base=0xD0,
+                      seq_valid_from=1, stale_seq=dead)
+    await empty_cycles(tb)
+    before = len(tb.delivered)
 
-    samples = []
-    for i in range(4):
-        tb.present(
-            seq=alive,
-            data=0xE0 + i,
-            sop=1 if i == 0 else 0,
-            eop=1 if i == 3 else 0,
-        )
-        samples.append(await tb.step())
+    await send_packet(tb, seq=alive, beats=4, data_base=0xE0,
+                      seq_valid_from=2, stale_seq=dead)
+    await empty_cycles(tb)
 
-    for i in range(4):
-        got = samples[i]
-        assert got["out_valid"] == 1, (
-            f"beat {i} of the following packet was dropped"
-        )
+    after = tb.delivered[before:]
+    assert len(after) == 4, f"{4 - len(after)} beats of the next packet dropped"

@@ -2,21 +2,22 @@
 
 ## 1. Purpose and scope
 
-`dedup_egress` is the last stage of the parser before the output. It drops any
-beat whose sequence number has already been confirmed complete by `CHECKSUM`.
+`dedup_egress` is the last stage of the parser before the output. It finishes
+the checksum check on the last beat of each packet, and drops any beat whose
+sequence number has already passed it.
 
-The pipeline removes duplicates twice. `DEDUP_INGRESS` sits at the head and
+The pipeline removes duplicates twice. `DEDUP_INGRESS_SUM` sits at the head and
 stops most of them. `dedup_egress` sits at the tail and stops what got through.
 
-What gets through is traffic that passed `DEDUP_INGRESS` before the completion
+What gets through is traffic that passed `DEDUP_INGRESS_SUM` before the completion
 arrived. A copy of a packet is streaming through the pipeline. The completion
 for an identical packet, same sequence number on a different feed, lands
 afterwards. Two shapes come out of that:
 
-- The completion lands while the copy is still crossing `DEDUP_INGRESS`. The
+- The completion lands while the copy is still crossing `DEDUP_INGRESS_SUM`. The
   rest of that copy is cut and a fragment carries on down the pipeline. The
   fragment has a SOP and no EOP.
-- The completion lands after the copy has fully passed `DEDUP_INGRESS`. The
+- The completion lands after the copy has fully passed `DEDUP_INGRESS_SUM`. The
   whole copy carries on.
 
 Neither can be stopped where it happened, because the completion is always
@@ -24,14 +25,20 @@ later than the decision to forward. `FEED_BUFFER` holds no table and takes no
 completion, for the same reason. So both shapes arrive here, and both carry a
 sequence number that is now in the table.
 
-`dedup_egress` handles one stream, not several feeds. `MARKET_LINE_ARBITER`
-has already serialised the feeds by the time the data reaches this block. That
-makes it a much smaller block than `DEDUP_INGRESS`: one set of comparisons
-instead of `N_FEEDS` sets.
+`CHECKSUM` adds up the words the UDP checksum covers and hands the 26-bit total
+to this block with the last beat of the packet. This block compares it with
+0xFFFF. A pass writes the sequence number into the table and reports a
+completion to `DEDUP_INGRESS_SUM` on `cmpl_valid` and `cmpl_seq`. A fail raises
+`fail_valid` and `fail_seq` to `FIX_TRACKER` and `TIMER`.
 
-This block does not extract the sequence number. Every beat arrives with one on
-`in_seq`, put there by `DEDUP_INGRESS` and carried untouched through
-`FEED_BUFFER` and `MARKET_LINE_ARBITER`.
+`dedup_egress` handles one stream. `MARKET_LINE_ARBITER` has already
+serialised the feeds by the time the data reaches this block. That makes it a
+much smaller block than `DEDUP_INGRESS_SUM`: one set of comparisons instead of
+`N_FEEDS` sets.
+
+This block does not extract the sequence number. It arrives on `in_seq` with
+`in_seq_valid`, put there by `DEDUP_INGRESS_SUM` and carried untouched through
+`FEED_BUFFER`, `MARKET_LINE_ARBITER` and `CHECKSUM`.
 
 ## 2. Interface
 
@@ -55,7 +62,7 @@ This block does not extract the sequence number. Every beat arrives with one on
 | `in_ready` | out | 1 | The block accepts a beat this cycle |
 | `in_data` | in | `DATA_W` | Beat payload |
 | `in_seq` | in | `SEQ_W` | Sequence number of the packet this beat belongs to |
-| `in_seq_valid` | in | 1 | `in_seq` holds a real value on this beat |
+| `in_seq_valid` | in | 1 | `in_seq` holds this packet's sequence number on this beat |
 | `in_sop` | in | 1 | First beat of a packet |
 | `in_eop` | in | 1 | Last beat of a packet |
 | `in_byte_cnt` | in | `$clog2(DATA_W/8)` | Index of the last valid byte in the beat |
@@ -67,158 +74,260 @@ This block does not extract the sequence number. Every beat arrives with one on
 | `out_sop` | out | 1 | First beat of a packet |
 | `out_eop` | out | 1 | Last beat of a packet |
 | `out_byte_cnt` | out | `$clog2(DATA_W/8)` | Passed through |
-| `cmpl_valid` | in | 1 | A completion is being reported this cycle |
-| `cmpl_seq` | in | `SEQ_W` | Sequence number of the completed packet |
+| `skip_checksum_check` | in | 1 | The packet's UDP checksum field is zero, so the checksum check is skipped |
+| `acc_sum_valid` | in | 1 | `acc_sum` holds the packet's total on this beat |
+| `acc_sum` | in | 26 | Sum of the 16-bit words the UDP checksum covers |
+| `cmpl_valid` | out | 1 | A packet passed the checksum check this cycle |
+| `cmpl_seq` | out | `SEQ_W` | Sequence number of the packet that passed |
+| `fail_valid` | out | 1 | A packet failed the checksum check this cycle |
+| `fail_seq` | out | `SEQ_W` | Sequence number of the packet that failed |
 
 ### Environment assumption
 
 Upstream holds `in_valid`, `in_data`, `in_seq`, `in_seq_valid`, `in_sop`,
-`in_eop` and `in_byte_cnt` stable while `in_ready` is low.
+`in_eop`, `in_byte_cnt`, `skip_checksum_check`, `acc_sum_valid` and `acc_sum`
+stable while `in_ready` is low.
 
-`cmpl_valid` and `cmpl_seq` are a report, not a handshake. There is no ready
-signal back to `CHECKSUM`. This block never refuses a completion and never
-stalls because of one.
+`in_seq_valid` is low on the beats before the packet's sequence number has
+arrived, and high from that beat to the last beat. On the low beats, `in_seq`
+still holds the previous packet's number. Every packet carries a sequence
+number, so `in_seq_valid` is high on its last beat.
 
-`cmpl_valid` is high for one cycle per completed packet.
-
-Every beat carries a valid `in_seq`. Beats of the same packet carry the same
-value.
+`acc_sum_valid` is high on the last beat of a packet only. `acc_sum` and
+`skip_checksum_check` are read only on that beat.
 
 ## 3. Microarchitecture
 
-The block is one pipeline stage. The comparisons run in the cycle a beat is
-presented. The beat and the comparison results register together. The outputs
-are combinational functions of that register.
+The block has four parts: the skid buffer with its input mux, the checksum
+check, the completed packets table with its comparison logic, and the boundary
+register. The checksum check and the table comparison work on the beat that
+loads into the boundary register. The table comparison result, `cpt_match`,
+registers with the beat as `cpt_match_q`. The checksum check result writes the
+table in the same cycle, and the boundary register loads `cmpl_valid_q` and
+`fail_valid_q` from it.
+
+![DEDUP_EGRESS block diagram](dedup_egress.svg)
+
+### Skid buffer and input mux
+
+`in_ready` comes straight from a flop:
+
+```
+in_ready = ~skid_valid;
+```
+
+The skid buffer holds one beat in `skid_data`, `skid_seq`, `skid_seq_valid`,
+`skid_sop`, `skid_eop`, `skid_byte_cnt`, `skid_skip_checksum_check`,
+`skid_acc_sum_valid` and `skid_acc_sum`, with `skid_valid` marking it full.
+
+```
+skid_valid_set   = in_valid & in_ready & valid_q & ~(out_ready ^ skid_valid);
+skid_valid_clear = skid_valid & out_ready;
+```
+
+With the skid buffer empty, the set is a beat arriving while the boundary
+register is full and `out_ready` is low. It clears when downstream takes the
+beat in the boundary register, which is the cycle its own beat moves in.
+
+The mux puts the skid buffer's beat in front of everything while it is full,
+and the upstream beat otherwise:
+
+```
+sel_input_valid = (in_valid & in_ready) | skid_valid;
+sel_input_data  = skid_valid ? skid_data : in_data;   // the same for every field
+```
+
+Everything after the mux works on `sel_input_*`.
+
+### Checksum check
+
+The packet passes when the ones' complement fold of `acc_sum` is 0xFFFF. The
+fold adds the low 16 bits and the high 10 bits, then adds the carry back in.
+
+The low 16 bits are at most 0xFFFF and the high 10 bits at most 0x3FF, so
+their sum is at most 0xFFFF + 0x3FF = 0x103FE. When that sum carries, its low
+16 bits are at most 0x03FE, and adding the carry back gives at most 0x03FF,
+well below 0xFFFF.
+
+A smaller carry ends lower still. With low 16 bits of 0xFFFF and high 10 bits
+of 0x003, the sum is 0x10002. It carries, and the result is 0x0002 + 1 =
+0x0003. Every sum that carries ends somewhere from 0x0001 to 0x03FF, so it
+fails.
+
+So the packet passes only when the low 16 bits plus the high 10 bits are
+exactly 0xFFFF, with no carry. Two numbers add to exactly 0xFFFF only when one
+is the bitwise inverse of the other, so the checksum check is an equality compare:
+
+```
+allFs = (sel_input_acc_sum[15:0] == ~{6'b0, sel_input_acc_sum[25:16]});
+
+checksum_passed = sel_input_acc_sum_valid &&  (sel_input_skip_checksum_check || allFs);
+checksum_failed = sel_input_acc_sum_valid && !(sel_input_skip_checksum_check || allFs);
+```
 
 ### Completed packets table
 
 The table is `cpt_seq`, `cpt_occupied` and `cpt_wr_ptr`. It holds up to
-`CPT_DEPTH` sequence numbers that `CHECKSUM` has confirmed.
+`CPT_DEPTH` sequence numbers that passed the checksum check.
 
-It is circular. Every completion is written at `cpt_wr_ptr`, which then
-advances and wraps. Once the table has wrapped, each new completion overwrites
-the oldest entry.
+It is written on
+
+```
+sel_input_valid && boundary_ready && checksum_passed
+```
+
+which is true once per passing packet, on the cycle its last beat loads into
+the boundary register. The entry goes in at `cpt_wr_ptr`, which then advances
+and wraps. Once the table has wrapped, each new entry overwrites the oldest.
 
 There is no full condition. The table is a bounded window of recent
-completions, not a guaranteed record.
+completions.
 
 ### Comparison logic
 
-`cpt_match` compares `in_seq` against every occupied entry. `bypass_match`
-compares `in_seq` against `cmpl_seq` when `cmpl_valid` is high.
+```
+cpt_match[e] = sel_input_seq_valid && cpt_occupied[e] && (cpt_seq[e] == sel_input_seq);
+```
 
-That is `CPT_DEPTH + 1` equality comparisons of `SEQ_W` bits. One stream, so
-this is `N_FEEDS` times narrower than the same logic in `DEDUP_INGRESS`.
+`cpt_match` compares the selected beat's sequence number against every
+occupied entry. That is `CPT_DEPTH` equality comparisons of `SEQ_W` bits. One
+stream, so this is `N_FEEDS` times narrower than the same logic in
+`DEDUP_INGRESS_SUM`.
 
-Vivado maps wide equality comparisons onto CARRY4 carry chains rather than
-LUTs, which is visible in the timing report for this block.
+`sel_input_seq_valid` qualifies the table comparison. On the beats before the sequence
+number has arrived, `in_seq` still holds the previous packet's number, which
+has usually just passed and is in the table.
+
+Vivado maps wide equality comparisons onto CARRY4 carry chains, which is
+visible in the timing report for this block.
 
 ### The pipeline cut
 
-`cpt_match` and `bypass_match` are registered together with the beat, into
-`cpt_match_q` and `bypass_match_q`. The drop decision is made on the far side
-of that register, from the registered results.
+`cpt_match` is registered with the beat into `cpt_match_q`. The drop is decided
+on the far side of that register, from the registered result.
 
-The registered beat is `valid_q`, `data_q`, `sop_q`, `eop_q`, `seq_q`,
-`seq_valid_q` and `byte_cnt_q`.
+```
+boundary_ready = ~valid_q | out_ready;
+```
 
-`valid_q` is enabled by `in_ready` alone, with no `in_valid` qualifier. It has
-to be able to take a zero, so that when the stage is open and no beat is
-offered, `valid_q` clears. Qualifying it with `in_valid` would hold the last
-beat asserted and present it again on the following cycle.
+On `boundary_ready` the boundary register loads `valid_q`, `data_q`, `sop_q`,
+`eop_q`, `seq_q`, `seq_valid_q`, `byte_cnt_q` and `cpt_match_q` from the
+selected beat, `cmpl_valid_q` and `fail_valid_q` from the result, and
+`cmpl_seq_q` and `fail_seq_q` from `sel_input_seq`.
 
-Everything else is enabled by `in_valid && in_ready`, the acceptance condition
-of the handshake, so a held beat and its comparison results stay together
-across a stall.
+`cmpl_valid` and `fail_valid` are not part of the valid/ready flow.
+`cmpl_valid` writes straight into the completed packets table in
+`DEDUP_INGRESS_SUM`, and `fail_valid` goes to `FIX_TRACKER` and `TIMER`, so each
+must be high for one cycle only. Gating them with `out_ready` makes them high
+on the cycle the last beat leaves the boundary register:
+
+```
+cmpl_valid = cmpl_valid_q & out_ready;
+fail_valid = fail_valid_q & out_ready;
+```
 
 ## 4. Behaviour
 
-### One cycle of latency
+### One cycle datapath
 
-A beat accepted on one clock edge appears on the outputs in the next cycle.
+A beat that goes straight into the boundary register appears on the outputs
+one cycle after it is accepted.
 
 ### The drop decision
 
 ```
-drop = valid_q && (|cpt_match_q || bypass_match_q)
+drop = valid_q && (|cpt_match_q);
 ```
 
-An OR reduction over `CPT_DEPTH + 1` registered bits. One level of logic. All
-the comparison work happened in the previous cycle.
+An OR reduction over `CPT_DEPTH` registered bits. One level of logic. All the
+comparison work happened in the previous cycle.
 
-`out_valid` is `valid_q && !drop`. A dropped beat is simply not presented
-downstream. Nothing else about the beat changes: `out_data`, `out_seq`,
-`out_seq_valid`, `out_sop`, `out_eop` and `out_byte_cnt` are the registered
-values passed straight through.
+`out_valid` is `valid_q && !drop`. A dropped beat is not presented downstream.
+`out_data`, `out_seq`, `out_seq_valid`, `out_sop`, `out_eop` and
+`out_byte_cnt` are the registered values passed straight through.
 
-### Same cycle bypass
+### The next beat sees the new entry
 
-A completion is written into the table on a clock edge, so it is only visible
-from the next cycle. A beat arriving in the same cycle as its own completion
-would find nothing in the table.
-
-`bypass_match` covers that cycle. It compares the beat against the completion
-directly, in parallel with the table lookup.
+The table is written as a passing last beat loads into the boundary register.
+The next beat loads at least one cycle later and compares against the table
+then, so the entry is already there.
 
 ### No decision is remembered from one beat to the next
 
-There is no per packet flag. Each beat is judged on its own `in_seq`.
+There is no per packet flag. Each beat is judged on its own `in_seq`, from the
+beat the sequence number arrives on. The beats before it are not compared, and
+pass.
 
-This works because every beat carries a sequence number. A fragment's beats all
-carry the sequence number that is now in the table, so they all match and all
-die. If the next packet's beats carry a different sequence number, they pass.
+So a copy whose twin has passed goes out up to the beat before its sequence
+number, and from that beat on every beat matches the table and is dropped. A
+fragment with a SOP and no EOP reaches the output. The next packet's beats
+carry a different sequence number, or `in_seq_valid` low, and pass.
 
 ### Ordering
 
 In the assembled pipeline a copy and its twin cannot overlap in this block.
-`MARKET_LINE_ARBITER` serves one packet at a time and does not interleave, so
-the twin has fully passed `CHECKSUM` before the copy starts. The completion is
-therefore normally in the table before the copy's SOP arrives, and the whole
-copy dies at its first beat.
-
-The block does not rely on that. If a completion lands part way through a copy,
-the remaining beats are dropped and a fragment reaches the output. That
-behaviour is deliberate and is covered by the mid packet tests.
+`MARKET_LINE_ARBITER` serves one packet at a time, so the twin's last beat has
+passed the checksum check before the copy starts. The entry is
+therefore in the table before the copy's sequence number arrives.
 
 ### Flow control
 
 ```
-in_ready = ~valid_q | out_ready | drop
+in_ready = ~skid_valid;
 ```
 
-Three terms.
+`in_ready` drops only while the skid buffer holds a beat. A dropped beat in the
+boundary register waits for `out_ready` like any other beat.
 
-`~valid_q`: an empty stage always accepts, since there is nothing held to
-release.
+### A stall
 
-`out_ready`: a held beat that is passing follows downstream.
+With A in the boundary register and downstream stalled:
 
-`drop`: a held beat that is being dropped needs no room downstream, so it is
-released whatever `out_ready` says. Without this term a known redundant beat
-would sit in the stage waiting for a consumer that will never receive it, and
-would block everything behind it.
+1. Beat B arrives while `in_ready` is still 1. The boundary register is full,
+   so B goes into the skid buffer, and `in_ready` is 0 from the next cycle.
+   Upstream holds its next beat, C.
+2. The stall continues. Nothing moves.
+3. `out_ready` returns. A leaves, B moves from the skid buffer into the
+   boundary register, and the skid buffer clears. `in_ready` is still 0 on this
+   cycle.
+4. `in_ready` is 1 again. C arrives and goes straight into the boundary
+   register as B leaves.
 
-The path is combinational back to `in_ready`, so upstream sees the decision in
-the same cycle. That puts the registered drop on the ready path deliberately.
+Once the stall ends, downstream sees A, B and C on consecutive cycles. Every
+beat is loaded once, so a passing last beat writes the table once, and
+`cmpl_valid` is high once, when it leaves.
 
 ## 5. Design decisions
+
+### The checksum check finishes here
+
+The checksum check needs the whole packet, so it can only finish on the last beat.
+`CHECKSUM` hands over the total, and this block compares it. That keeps
+`CHECKSUM`'s cycle to a single add, and costs no extra cycle, because
+every beat passes through this block's boundary register anyway.
+
+### An equality compare for the checksum check
+
+The fold is two adds in series. The equality compare gives the same result with no
+adder, and it sits on the longest path in the block, from the input mux to
+the table write enable.
 
 ### No sequence extraction
 
 The sequence number arrives on `in_seq`. This block does not slice it out of
 the payload and does not hold it across a packet.
 
-Compared to `DEDUP_INGRESS` there is no `SEQ_OFFSET`, no slicing logic, no
+Compared to `DEDUP_INGRESS_SUM` there is no `SEQ_OFFSET`, no slicing logic, no
 `seq_regs`, and no multiplexer choosing between a freshly sliced value and a
 held one.
 
 ### The register cut stays
 
-An obvious question: the front end here is simpler than in `DEDUP_INGRESS`, so
-why keep the register between the comparisons and the drop?
+An obvious question: the front end here is simpler than in `DEDUP_INGRESS_SUM`, so
+why keep the register between the table comparisons and the drop?
 
-Because that is not what the cut was for. In `DEDUP_INGRESS` the failing path
-was the comparison logic feeding the OR reduction. The sequence extraction was
+Because that is not what the cut was for. In `DEDUP_INGRESS_SUM` the failing path
+was the table comparison logic feeding the OR reduction. The sequence extraction was
 not the problem. That structure is unchanged here, so the cut stays.
 
 ### FIFO eviction, no full condition
@@ -234,32 +343,31 @@ frees an entry on its own, so the stall would never end.
 
 The consequence is a bounded window. A copy arriving after its completion has
 been evicted passes through. That is a known limitation, and it is tested as
-intended behaviour rather than left as a surprise.
+intended behaviour.
 
 ### A repeated completion is not suppressed
 
-A second completion of the same sequence ID takes a second slot. It only
-happens when two copies of a packet both reach `CHECKSUM`, which needs them to
-arrive within a few cycles of each other. Checking for it would put a
-comparison of `cmpl_seq` against every table entry on the write path.
+A copy that reaches this block with its last beat also passes the checksum check. Its
+sequence number is written again and takes a second slot, and `cmpl_valid`
+reports it to `DEDUP_INGRESS_SUM` again. Suppressing the write would put
+`cpt_match` on the table write enable, which is already the longest path in the
+block.
 
-### Skid buffer
+### Flopped in_ready
 
-`in_ready` is combinational from `out_ready`. The path is short: `out_ready`
-and the registered `drop` into an OR. The stage already holds one beat, and the
-three term ready equation lets it release that beat either downstream or into
-the drop.
+`in_ready` comes straight from `skid_valid`, so the ready path does not pass
+through the block combinationally. The cost is one beat of storage and the mux
+in front of the checksum check and the table comparison, which sits on the
+longest path.
 
-A skid buffer would break that path, at the cost of an extra beat of storage
-and an extra cycle of latency on the drain side. It is left out at this stage.
-The decision can be revisited once the pipeline is assembled and timed after
-place and route, where the real load on `in_ready` is known.
+`drop` stays out of `boundary_ready`, so the skid buffer control is the same as
+in `CHECKSUM`.
 
 ### CPT_DEPTH of 8
 
-Eight entries is the default, not a fixed choice. It is deep enough to cover
+Eight entries is the default. It is deep enough to cover
 the gap between a completion and a late copy under normal traffic, and small
-enough that the comparison logic stays cheap.
+enough that the table comparison logic stays cheap.
 
 The parameter is there so the depth can be raised if the assembled pipeline
 shows copies arriving later than eight completions apart.
@@ -272,21 +380,20 @@ Synthesis and static timing analysis run from `sta/` with
 `vivado -mode batch -source run.tcl`. Target part is a Xilinx Kintex-7
 `xc7k160tffg676-3` at 325 MHz, a period of 3.077 ns.
 
-The toplevel is `dedup_egress_sta_harness`, not `dedup_egress`. The harness
-flops every input and every output of the block.
+The toplevel is `dedup_egress_sta_harness`. The harness flops every input and
+every output of the block.
 
-The harness is needed even though `dedup_egress` holds a register internally.
+The harness is needed even though `dedup_egress` holds registers internally.
 In a standalone synthesis every port of the block sits on the I/O boundary, and
 no input or output delay is declared, so any path that starts or ends at a port
 is not timed. Flopping every port turns those paths into register to register
 paths and brings them into the report.
 
-The harness flops are an artefact of the measurement and are not part of the
-design.
+The harness flops are an artefact of the measurement.
 
 ### Result
 
-**WNS +1.260 ns** at 325 MHz, post synthesis, zero warnings.
+**WNS +0.050 ns** at 325 MHz, post synthesis.
 
 ## 7. Verification
 
@@ -301,57 +408,53 @@ so cocotb drives it directly and it is the toplevel.
 ### Golden model
 
 `GoldenDedupEgress` in `dedup_egress_common.py` is a cycle accurate model of
-the block, written in Python. It has the same state: the table, the registered
-beat, and the registered comparison results.
+the block, written in Python. It has the same state: the skid buffer, the
+table, and the boundary register.
 
-It has two methods. `drive` puts this cycle's inputs on the model, the way
-wires hold them. `evaluate` computes `in_ready` and the match results from the
-flops and the table as they stand, then loads the flops and writes the table,
-then reports the outputs. The order matters: `in_ready` and the match results
-are combinational, so they have to be computed before anything is written.
+It has three methods. `drive` puts this cycle's inputs on the model, the way
+wires hold them. `before_edge` reports what downstream sees during the cycle:
+`out_valid`, `cmpl_valid` and `fail_valid`, with their sequence numbers.
+`evaluate` decides everything from the state and the inputs before the edge,
+then writes the table and loads the boundary register and the skid buffer, then
+reports the outputs after the edge.
 
-`DedupEgressTB.step` runs one cycle. It drives the staged stimulus to the DUT
-and to the model at the same point, waits for the clock edge, reads the DUT at
-the `ReadOnly` phase, and asserts the two agree on `out_valid`, `in_ready`,
-and, when a beat is being presented, on `out_seq`, `out_seq_valid`,
-`out_data`, `out_sop`, `out_eop` and `out_byte_cnt`.
+The model checks the total with the full fold, so the equality compare in the RTL is
+checked against an independent reference.
 
-Reading after the edge is what makes the tests direct. The outputs `step`
-returns belong to the beat driven in that same call, so a test presents a beat
-and looks at the result of that one `step`. Reading before the edge would
-return the previous beat, and a test would need a second `step` to see the one
-it cares about. That second cycle drives nothing, so any check for a beat being
-dropped would pass on an empty cycle whether the block worked or not.
+`DedupEgressTB.step` runs one cycle and reads the DUT twice. Before the edge,
+at `ReadOnly`, it checks `out_valid`, `cmpl_valid` and `fail_valid`, with
+`cmpl_seq` and `fail_seq` when they are high. It also records what downstream
+takes at that edge: the beat into `delivered` when `out_valid` and `out_ready`
+are both high, and the sequence numbers into `cmpl_events` and `fail_events`.
+After the edge it checks `out_valid`, `in_ready`, and the registered beat when
+one is presented.
 
-`in_ready` is the exception. It is combinational from `valid_q`, `out_ready`
-and `drop`, and it applies to whatever beat is being offered at that moment.
-The stream never stops, so the value read after the edge is the one for the
-beat about to be driven, not the one for the beat that has already been
-accepted. `send_packet` holds it and uses it on the next pass.
+`in_ready` comes from a flop, so the value read after the edge is the one for
+the coming cycle. `send_packet` holds it and presents a beat again until it is
+taken.
 
-The check in `step` runs on every cycle of every test, including the directed
-ones. The directed tests then make their own claims on top of it.
+The model check in `step` runs on every cycle of every test. The directed tests make
+their own claims on `delivered`, `cmpl_events` and `fail_events`.
 
 ### Directed coverage
 
 | File | What it covers |
 |---|---|
 | `test_passthrough.py` | An empty table passes everything. A populated table does not drop unrelated sequence numbers. |
-| `test_dedup_egress_core.py` | A later copy is dropped. The same cycle bypass. Table and bypass live in the same cycle. A live completion does not drop an unrelated beat. |
-| `test_cpt.py` | A completion lands with no traffic present. The write pointer advances. The table wraps and evicts the oldest. A straggler outside the window passes. A repeated completion takes a second slot. |
-| `test_midpacket.py` | A completion arriving part way through a packet drops the rest of it. The next packet is unaffected. |
-| `test_backpressure.py` | An empty stage always accepts. `in_ready` follows `out_ready` when a beat is held. A dropped beat is accepted with the consumer closed. A whole packet survives backpressure. |
+| `test_dedup_egress_core.py` | A passing packet completes and a later copy is dropped. A copy right behind its twin is dropped. A failing packet is reported and stays out of the table. A skipped check passes. An unrelated beat survives. Beats before the sequence number arrives are not compared. |
+| `test_cpt.py` | A completion is written. The write pointer advances. The table wraps and evicts the oldest. A straggler outside the window passes. A repeated completion takes a second slot. |
+| `test_midpacket.py` | A copy goes out up to the beat before its sequence number, and the rest is dropped. The next packet is unaffected. |
+| `test_backpressure.py` | An empty stage takes two beats with the consumer closed. A long stall loses and repeats nothing. A dropped beat waits for `out_ready`. A whole packet survives backpressure. A last beat held through a stall writes the table and reports once. |
 
 ### Constrained random
 
-`test_random.py` runs two configurations against the golden model. Both draw
-sequence numbers from a small pool so duplicates and completions collide often,
-and draw completions from packets that have actually been offered so the table
-fills with plausible values rather than noise.
+`test_random.py` runs three configurations against the golden model. The
+traffic follows the rules of the real stream. Upstream holds a beat until
+`in_ready` takes it. A packet's first beats carry the previous sequence number
+with `in_seq_valid` low. The last beat carries a total that passes, fails or is
+skipped. An empty cycle has random values on every input other than `in_valid`.
 
-The second configuration uses a pool of six, so almost every packet is a
-duplicate of something.
-
-It is also the only test that drives beats at full rate under random
-backpressure, so the pipeline register and the ready path are exercised hardest
-here.
+Sequence numbers come from a small pool so copies collide with completed
+entries often. The second configuration uses a pool of six, so almost every
+packet is a copy. The third holds downstream closed most of the time, so the
+skid buffer works hardest there.

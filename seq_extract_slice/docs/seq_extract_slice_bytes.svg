@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="600" viewBox="0 0 1120 600" xmlns:c2pa="http://c2pa.org/manifest">
+  <rect width="1120" height="600" fill="#ffffff"/>
+  <style>
+    .once  { fill:#ffffff; stroke:#111111; stroke-width:1.6; }
+    .twice { fill:#111111; stroke:#111111; stroke-width:1.6; }
+    .not   { fill:#eeeeee; stroke:#777777; stroke-width:1.2; }
+    .title { font-family:"DejaVu Sans Mono",monospace; font-size:20px; fill:#111111; }
+    .row   { font-family:"DejaVu Sans Mono",monospace; font-size:15px; fill:#111111; }
+    .rsub  { font-family:"DejaVu Sans",Arial,sans-serif; font-size:12px; fill:#444444; }
+    .word  { font-family:"DejaVu Sans Mono",monospace; font-size:13px; fill:#444444; }
+    .n_once  { font-family:"DejaVu Sans",Arial,sans-serif; font-size:13px; fill:#111111; }
+    .s_once  { font-family:"DejaVu Sans Mono",monospace; font-size:12px; fill:#444444; }
+    .n_twice { font-family:"DejaVu Sans",Arial,sans-serif; font-size:13px; fill:#ffffff; }
+    .s_twice { font-family:"DejaVu Sans Mono",monospace; font-size:12px; fill:#dddddd; }
+    .n_not   { font-family:"DejaVu Sans",Arial,sans-serif; font-size:13px; fill:#777777; }
+    .s_not   { font-family:"DejaVu Sans Mono",monospace; font-size:12px; fill:#888888; }
+    .lgd   { font-family:"DejaVu Sans",Arial,sans-serif; font-size:13px; fill:#111111; }
+  </style>
+  <text class="title" x="40" y="44">SLICE BYTES</text>
+  <text class="word" x="295" y="102" text-anchor="middle">word 0  [15:0]</text>
+  <path d="M190,110 L400,110" stroke="#777777" stroke-width="1.2" fill="none"/>
+  <text class="word" x="511" y="102" text-anchor="middle">word 1  [31:16]</text>
+  <path d="M406,110 L616,110" stroke="#777777" stroke-width="1.2" fill="none"/>
+  <text class="word" x="727" y="102" text-anchor="middle">word 2  [47:32]</text>
+  <path d="M622,110 L832,110" stroke="#777777" stroke-width="1.2" fill="none"/>
+  <text class="word" x="943" y="102" text-anchor="middle">word 3  [63:48]</text>
+  <path d="M838,110 L1048,110" stroke="#777777" stroke-width="1.2" fill="none"/>
+  <text class="row" x="40" y="142">beat 0</text>
+  <text class="rsub" x="40" y="160">bytes 0 to 7</text>
+  <rect class="not" x="190" y="120" width="102" height="52"/>
+  <text class="n_not" x="241" y="142" text-anchor="middle">ver</text>
+  <text class="s_not" x="241" y="160" text-anchor="middle">0</text>
+  <rect class="not" x="298" y="120" width="102" height="52"/>
+  <text class="n_not" x="349" y="142" text-anchor="middle">TOS</text>
+  <text class="s_not" x="349" y="160" text-anchor="middle">1</text>
+  <rect class="not" x="406" y="120" width="210" height="52"/>
+  <text class="n_not" x="511" y="142" text-anchor="middle">total length</text>
+  <text class="s_not" x="511" y="160" text-anchor="middle">2 to 3</text>
+  <rect class="not" x="622" y="120" width="210" height="52"/>
+  <text class="n_not" x="727" y="142" text-anchor="middle">ID</text>
+  <text class="s_not" x="727" y="160" text-anchor="middle">4 to 5</text>
+  <rect class="not" x="838" y="120" width="210" height="52"/>
+  <text class="n_not" x="943" y="142" text-anchor="middle">flags, frag</text>
+  <text class="s_not" x="943" y="160" text-anchor="middle">6 to 7</text>
+  <text class="row" x="40" y="206">beat 1</text>
+  <text class="rsub" x="40" y="224">bytes 8 to 15</text>
+  <rect class="not" x="190" y="184" width="102" height="52"/>
+  <text class="n_not" x="241" y="206" text-anchor="middle">TTL</text>
+  <text class="s_not" x="241" y="224" text-anchor="middle">8, zeroed</text>
+  <rect class="once" x="298" y="184" width="102" height="52"/>
+  <text class="n_once" x="349" y="206" text-anchor="middle">proto</text>
+  <text class="s_once" x="349" y="224" text-anchor="middle">9</text>
+  <rect class="not" x="406" y="184" width="210" height="52"/>
+  <text class="n_not" x="511" y="206" text-anchor="middle">IP checksum</text>
+  <text class="s_not" x="511" y="224" text-anchor="middle">10 to 11</text>
+  <rect class="once" x="622" y="184" width="426" height="52"/>
+  <text class="n_once" x="835" y="206" text-anchor="middle">source IP</text>
+  <text class="s_once" x="835" y="224" text-anchor="middle">12 to 15</text>
+  <text class="row" x="40" y="270">beat 2</text>
+  <text class="rsub" x="40" y="288">bytes 16 to 23</text>
+  <rect class="once" x="190" y="248" width="426" height="52"/>
+  <text class="n_once" x="403" y="270" text-anchor="middle">dest IP</text>
+  <text class="s_once" x="403" y="288" text-anchor="middle">16 to 19</text>
+  <rect class="once" x="622" y="248" width="210" height="52"/>
+  <text class="n_once" x="727" y="270" text-anchor="middle">src port</text>
+  <text class="s_once" x="727" y="288" text-anchor="middle">20 to 21</text>
+  <rect class="once" x="838" y="248" width="210" height="52"/>
+  <text class="n_once" x="943" y="270" text-anchor="middle">dst port</text>
+  <text class="s_once" x="943" y="288" text-anchor="middle">22 to 23</text>
+  <text class="row" x="40" y="334">beat 3</text>
+  <text class="rsub" x="40" y="352">bytes 24 to 31</text>
+  <rect class="twice" x="190" y="312" width="210" height="52"/>
+  <text class="n_twice" x="295" y="334" text-anchor="middle">UDP length</text>
+  <text class="s_twice" x="295" y="352" text-anchor="middle">24 to 25</text>
+  <rect class="once" x="406" y="312" width="210" height="52"/>
+  <text class="n_once" x="511" y="334" text-anchor="middle">UDP checksum</text>
+  <text class="s_once" x="511" y="352" text-anchor="middle">26 to 27</text>
+  <rect class="once" x="622" y="312" width="426" height="52"/>
+  <text class="n_once" x="835" y="334" text-anchor="middle">payload</text>
+  <text class="s_once" x="835" y="352" text-anchor="middle">28 to 31</text>
+  <text class="row" x="40" y="398">beat 4+</text>
+  <text class="rsub" x="40" y="416">bytes 32 onwards</text>
+  <rect class="once" x="190" y="376" width="858" height="52"/>
+  <text class="n_once" x="619" y="398" text-anchor="middle">payload</text>
+  <text class="s_once" x="619" y="416" text-anchor="middle">all eight bytes</text>
+  <text class="row" x="40" y="462">last beat</text>
+  <text class="rsub" x="40" y="480">in_byte_cnt = 4</text>
+  <rect class="once" x="190" y="440" width="534" height="52"/>
+  <text class="n_once" x="457" y="462" text-anchor="middle">payload</text>
+  <text class="s_once" x="457" y="480" text-anchor="middle">bytes 0 to 4</text>
+  <rect class="not" x="730" y="440" width="318" height="52"/>
+  <text class="n_not" x="889" y="462" text-anchor="middle">zeroed</text>
+  <text class="s_not" x="889" y="480" text-anchor="middle">bytes 5 to 7</text>
+  <rect class="once" x="190" y="526" width="22" height="16"/>
+  <text class="lgd" x="222" y="539">added once</text>
+  <rect class="twice" x="360" y="526" width="22" height="16"/>
+  <text class="lgd" x="392" y="539">added twice</text>
+  <rect class="not" x="530" y="526" width="22" height="16"/>
+  <text class="lgd" x="562" y="539">not added</text>
+  <text class="rsub" x="190" y="570">Byte 0 of each beat is on the left, in in_data[7:0].</text>
+<metadata><c2pa:manifest>AAAWgmp1bWIAAAAeanVtZGMycGEAEQAQgAAAqgA4m3EDYzJwYQAAABZcanVtYgAAAEdqdW1kYzJtYQARABCAAACqADibcQN1cm46YzJwYTo2NzQ4YTIzNC02ZTZhLTQ5MGMtYmI1ZC04YmI2ZGFlZWI3NTEAAAADl2p1bWIAAAApanVtZGMyYXMAEQAQgAAAqgA4m3EDYzJwYS5hc3NlcnRpb25zAAAAALxqdW1iAAAARGp1bWRjYm9yABEAEIAAAKoAOJtxE2MycGEuaW5ncmVkaWVudC52MwAAAAAYYzJzaHtKG+/fIdWIly8x/bz4gdsAAABwY2JvcqNpZGM6Zm9ybWF0bWltYWdlL3N2Zyt4bWxqaW5zdGFuY2VJRHgseG1wOmlpZDpjMDE1NmM2ZC0xNDIyLTQ5ZDMtYTQ4YS04MWViZTBkODJiODZscmVsYXRpb25zaGlwaHBhcmVudE9mAAAB4mp1bWIAAABBanVtZGNib3IAEQAQgAAAqgA4m3ETYzJwYS5hY3Rpb25zLnYyAAAAABhjMnNo4Q6/ZgOu5FKVkGTl40YcfwAAAZljYm9yomdhY3Rpb25zgqJmYWN0aW9ua2MycGEub3BlbmVkanBhcmFtZXRlcnOha2luZ3JlZGllbnRzgaJjdXJseC1zZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmluZ3JlZGllbnQudjNkaGFzaFggx0uEUguBPhgK3ZleHa8vEL/vF9UGuxegz7edfujTFxOkZmFjdGlvbngdY29tLmFudGhyb3BpYy5jbGF1ZGUucHJvdmlkZWRqcGFyYW1ldGVyc6F4H2NvbS5hbnRocm9waWMub3JpZ2luLWNvbmZpZGVuY2VndW5rbm93bmtkZXNjcmlwdGlvbnhmQ2xhdWRlIHByb3ZpZGVkIHRoaXMgZmlsZSBhdCB0aGUgcmVxdWVzdCBvZiBhIHVzZXIgYW5kIG1heSBoYXZlIGNyZWF0ZWQgb3IgbW9kaWZpZWQgdGhlIGZpbGUgY29udGVudHMubXNvZnR3YXJlQWdlbnShZG5hbWVmQ2xhdWRlcmFsbEFjdGlvbnNJbmNsdWRlZPUAAADIanVtYgAAAEBqdW1kY2JvcgARABCAAACqADibcRNjMnBhLmhhc2guZGF0YQAAAAAYYzJzaLESY1dPTUROM2b7Cfts/7gAAACAY2JvcqVjYWxnZnNoYTI1NmNwYWRMAAAAAAAAAAAAAAAAZGhhc2hYIPDulrW9vUwQrAzlXQurd2F6m4OIfPn6Z1V8s/UWTikQZG5hbWVuanVtYmYgbWFuaWZlc3RqZXhjbHVzaW9uc4GiZXN0YXJ0GRtgZmxlbmd0aBkeBAAAAj5qdW1iAAAAJ2p1bWRjMmNsABEAEIAAAKoAOJtxA2MycGEuY2xhaW0udjIAAAACD2Nib3KlY2FsZ2ZzaGEyNTZpc2lnbmF0dXJleE1zZWxmI2p1bWJmPS9jMnBhL3VybjpjMnBhOjY3NDhhMjM0LTZlNmEtNDkwYy1iYjVkLThiYjZkYWVlYjc1MS9jMnBhLnNpZ25hdHVyZWppbnN0YW5jZUlEeCx4bXA6aWlkOmJiNDM1NThkLTZiNzYtNGQyNy1iYTI1LTc1OTljZTFlYmNkN3JjcmVhdGVkX2Fzc2VydGlvbnODomN1cmx4LXNlbGYjanVtYmY9YzJwYS5hc3NlcnRpb25zL2MycGEuaW5ncmVkaWVudC52M2RoYXNoWCDHS4RSC4E+GArdmV4dry8Qv+8X1Qa7F6DPt51+6NMXE6JjdXJseCpzZWxmI2p1bWJmPWMycGEuYXNzZXJ0aW9ucy9jMnBhLmFjdGlvbnMudjJkaGFzaFgga/MysH6tlkyjooiBfqCPkQMrVdHF2ZNQMPma/lSfsGeiY3VybHgpc2VsZiNqdW1iZj1jMnBhLmFzc2VydGlvbnMvYzJwYS5oYXNoLmRhdGFkaGFzaFgghUgEFPKGD+m9x7WVUbVkj5Ydzi2n3V71xeH5R3a5ZJV0Y2xhaW1fZ2VuZXJhdG9yX2luZm+jZG5hbWVvQW50aHJvcGljIEZpbGVzZ3ZlcnNpb25lMS4wLjBrc3BlY1ZlcnNpb25lMi40LjAAABA4anVtYgAAAChqdW1kYzJjcwARABCAAACqADibcQNjMnBhLnNpZ25hdHVyZQAAABAIY2JvctKEWQISogEmGCFZAgowggIGMIIBjaADAgECAhRA5aAK7sI50L64g/oGQgU9Z1UTADAKBggqhkjOPQQDAzBJMRcwFQYDVQQKEw5BbnRocm9waWMsIFBCQzEuMCwGA1UEAxMlQW50aHJvcGljIENvbnRlbnQgQ3JlZGVudGlhbHMgUm9vdCBDQTAeFw0yNjA4MDcxODQzNTZaFw0yODA4MDYxOTQzNTZaMEQxFzAVBgNVBAoTDkFudGhyb3BpYywgUEJDMSkwJwYDVQQDEyBBbnRocm9waWMgQ2xhdWRlIENvbnRlbnQgU2lnbmluZzBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABJh6CmvLUBgFFNU0vUKlOVtE6djd17L5SuwX0LemFisBM3dkd/3cyjxFA3Qo5S46fX0/ihY0VZ7mfb9KF703t5OjWDBWMA4GA1UdDwEB/wQEAwIHgDAVBgNVHSUEDjAMBgorBgEEAYPoXgIBMAwGA1UdEwEB/wQCMAAwHwYDVR0jBBgwFoAUzlHiBIFOZFsj+OPEz5o+nMHXXMIwCgYIKoZIzj0EAwMDZwAwZAIwMXMdFJ4BetLLVY7ORuE9noqbbAZOZn/aArXyTwFAZfKrPzxF2vPoJNf1+UCdg1XGAjBwX1zd9WGqYkqmL5SFqw1QySjr1zJfpJM9+1rdDwSPLMOPOjKuiXjoU/pUUeG9RwmhY3BhZFkNngAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPZYQBAKmLKdiUWwFQLdNADOpObiVMKLweppP7NavqQhrKX/TPvDoZKc9Nl2G5erIHsfgqMhTc3PibkNTypnyAV1rHo=</c2pa:manifest></metadata></svg>

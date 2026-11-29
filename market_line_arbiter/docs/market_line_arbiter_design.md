@@ -46,6 +46,7 @@ All ports are synchronous to `clk` and reset by the active-low `rst_n`.
 | `feed_seq` | `NUM_FEEDS` x `SEQ_W` | Sequence number per feed. |
 | `feed_seq_valid` | `NUM_FEEDS` | Sequence number valid per feed. |
 | `feed_byte_cnt` | `NUM_FEEDS` x `$clog2(DATA_W/8)` | Index of the last valid byte in the beat, per feed. |
+| `feed_beat_sum` | `NUM_FEEDS` x 19 | Sum of the beat's words for the UDP checksum, per feed. |
 | `fix_avail` | `NUM_FEEDS` | Set by FIX_TRACKER to mark which feed currently carries a preferred, corrected packet. |
 
 ### Per-feed outputs
@@ -66,6 +67,7 @@ All ports are synchronous to `clk` and reset by the active-low `rst_n`.
 | `out_seq_valid` | 1 | Registered output sequence number valid. |
 | `out_sop` / `out_eop` | 1 each | Registered packet boundary markers. |
 | `out_byte_cnt` | `$clog2(DATA_W/8)` | Registered output byte count. |
+| `out_beat_sum` | 19 | Registered output beat sum. |
 | `out_feed` | `FEED_ID_W` | Index of the feed the current output beat came from. |
 
 ### Fix reporting
@@ -83,7 +85,7 @@ The RTL is organised into two stages. Stage 1 covers the combinational selection
 
 ### Stage 1: selection
 
-Each feed has a small **skid buffer**, one beat deep. Its job is to hold a beat that arrived but could not be taken this cycle, so nothing is lost when the arbiter is busy with another feed or downstream stalls. `eff_valid`, `eff_data` and the rest are the *effective view* of each feed: whatever is sitting in that feed's skid buffer if it holds something, otherwise whatever is arriving live this cycle.
+Each feed has a small **skid buffer**, one beat deep. Its job is to hold a beat that arrived but could not be taken this cycle, so nothing is lost when the arbiter is busy with another feed or downstream stalls. The input mux, `sel_input_mux`, picks each feed's beat: the one in its skid buffer if it holds one, otherwise the one arriving this cycle. Its outputs are `sel_input_valid`, `sel_input_data` and the rest.
 
 **Feed selection (`serve_mux`)** picks one feed to serve, based on three things in order:
 
@@ -91,7 +93,7 @@ Each feed has a small **skid buffer**, one beat deep. Its job is to hold a beat 
 2. **Fix preference.** If sticky does not hold, the lowest-indexed feed with `fix_avail` set wins.
 3. **Lowest index with data.** If neither of the above applies, the lowest-indexed feed with valid data wins.
 
-Once a feed is picked, its data, sequence number and boundary markers are read out through an **OR-reduction mux** rather than a priority chain: each feed's value is masked by whether it was selected and the results are OR'd together. Because exactly one feed is ever selected, this gives the same result as a priority chain but in a shallower gate depth, which matters directly for timing closure at 325 MHz.
+Once a feed is picked, its data, sequence number, boundary markers, byte count and beat sum are read out through an **OR-reduction mux** rather than a priority chain: each feed's value is masked by whether it was selected and the results are OR'd together. Because exactly one feed is ever selected, this gives the same result as a priority chain but in a shallower gate depth, which matters directly for timing closure at 325 MHz.
 
 **Skid buffer update.** A feed's skid buffer fills when a beat arrives but is not immediately served, and drains when its held beat is served and a new beat arrives to take its place, or clears once served with nothing new behind it. This is what allows unselected feeds to keep accepting data without the arbiter needing to look at them.
 
@@ -101,7 +103,7 @@ Everything decided in Stage 1, which feed was picked, its data and boundary mark
 
 ### Stage 2: output and starvation tracking
 
-Stage 2 holds the registered output (`out_valid`, `out_data`, `out_seq`, `out_seq_valid`, `out_sop`, `out_eop`, `out_byte_cnt`, `out_feed`), and separately tracks how long the currently selected feed has gone silent. That tracking is what drives the starvation and recovery mechanism, covered cycle by cycle in the next section.
+Stage 2 holds the registered output (`out_valid`, `out_data`, `out_seq`, `out_seq_valid`, `out_sop`, `out_eop`, `out_byte_cnt`, `out_beat_sum`, `out_feed`), and separately tracks how long the currently selected feed has gone silent. That tracking is what drives the starvation and recovery mechanism, covered cycle by cycle in the next section.
 
 ## 4. Behaviour
 
@@ -179,7 +181,7 @@ This part was chosen because it was the device family available in the toolchain
 
 ### Result
 
-All constraints are met. Worst negative slack on setup is +0.416 ns across 534 endpoints, 0 failing.
+All constraints are met. Worst negative slack on setup is +0.230 ns, 0 failing endpoints.
 
 ## 7. Verification
 

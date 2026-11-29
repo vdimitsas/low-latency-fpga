@@ -1,100 +1,124 @@
-"""Tests 2, 3 and 4: the drop decision itself.
+"""Tests 2, 3 and 4: the checksum verdict and the drop decision.
 
-2. A completion lands in the table, and a later copy of that packet is dropped.
-3. The same cycle bypass: a copy arriving in the very cycle its completion
-   arrives, before the table write is visible.
-4. Both paths live in the same cycle: a beat matching the table while a
-   completion for a different sequence number arrives.
+2. A packet that passes goes into the table, and a later copy is dropped.
+3. A copy right behind the packet that passed, with no gap, is dropped too.
+   The table is written as the last beat loads, so the next beat already
+   compares against the new entry.
+4. A packet that fails is reported on fail_valid and stays out of the table,
+   so a later copy still passes. A skipped check counts as a pass.
 
-step reads the DUT after the clock edge, so the beat presented in a call is
-already on the outputs when that call returns.
+Also covered: beats sent before the sequence number has arrived carry the
+previous packet's seq with in_seq_valid low, and must never be compared.
 """
 
 import cocotb
 
-from dedup_egress_common import DedupEgressTB, send_packet
+from dedup_egress_common import DedupEgressTB, empty_cycles, send_packet
 
 
 @cocotb.test()
 async def test_later_copy_is_dropped(dut):
-    """2. Completion goes into the table, the next copy is dropped."""
+    """2. The first copy passes and completes, the next copy is dropped."""
     tb = DedupEgressTB(dut)
     await tb.start()
 
     seq = 0x4321
 
-    # The copy that gets through.
-    samples = await send_packet(tb, seq=seq, beats=3)
-    for i, s in enumerate(samples):
-        assert s["out_valid"] == 1, f"beat {i} of the first copy was dropped"
+    await send_packet(tb, seq=seq, beats=3, verdict="pass")
+    await empty_cycles(tb)
+    assert len(tb.delivered) == 3, "the first copy did not get through"
+    assert tb.cmpl_events == [seq], f"completions {tb.cmpl_events}"
 
-    # CHECKSUM confirms it.
-    tb.complete(seq)
-    await tb.step()
-
-    # A second copy of the same packet is now dead weight.
-    samples = await send_packet(tb, seq=seq, beats=3)
-    for i, s in enumerate(samples):
-        assert s["out_valid"] == 0, f"beat {i} of the duplicate was forwarded"
+    await send_packet(tb, seq=seq, beats=3, verdict="pass")
+    await empty_cycles(tb)
+    assert len(tb.delivered) == 3, "a beat of the duplicate was forwarded"
 
 
 @cocotb.test()
-async def test_same_cycle_bypass(dut):
-    """3. Completion and matching copy in the same cycle."""
+async def test_copy_right_behind_is_dropped(dut):
+    """3. The copy follows the passing packet with no gap at all."""
     tb = DedupEgressTB(dut)
     await tb.start()
 
     seq = 0x5555
 
-    tb.present(seq=seq, sop=1)
-    tb.complete(seq)
-    got = await tb.step()
-    assert got["out_valid"] == 0, (
-        "the bypass did not catch a copy arriving with its own completion"
-    )
+    await send_packet(tb, seq=seq, beats=3, verdict="pass")
+    await send_packet(tb, seq=seq, beats=3)
+    await empty_cycles(tb)
 
-    # And the entry is in the table from the next cycle on.
-    tb.present(seq=seq, sop=1)
-    got = await tb.step()
-    assert got["out_valid"] == 0, "the completion did not persist into the CPT"
+    assert len(tb.delivered) == 3, (
+        "the copy right behind its twin was not dropped"
+    )
 
 
 @cocotb.test()
-async def test_table_and_bypass_together(dut):
-    """4. The table path and the bypass path both live in the same cycle.
+async def test_failed_packet_is_not_recorded(dut):
+    """4. A fail is reported, and the next copy is not dropped."""
+    tb = DedupEgressTB(dut)
+    await tb.start()
 
-    A beat matching a table entry, in the same cycle a completion arrives for a
-    different sequence number. The table match must still drop it, and the
-    completion must still land.
+    seq = 0x0A0A
+
+    await send_packet(tb, seq=seq, beats=3, verdict="fail")
+    await empty_cycles(tb)
+    assert len(tb.delivered) == 3, "a failing packet was dropped here"
+    assert tb.fail_events == [seq], f"fails {tb.fail_events}"
+    assert tb.cmpl_events == [], f"completions {tb.cmpl_events}"
+
+    await send_packet(tb, seq=seq, beats=3, verdict="pass")
+    await empty_cycles(tb)
+    assert len(tb.delivered) == 6, "the copy after a fail was dropped"
+    assert tb.cmpl_events == [seq], f"completions {tb.cmpl_events}"
+
+
+@cocotb.test()
+async def test_skipped_check_passes(dut):
+    """4b. skip_checksum_check passes a total that would otherwise fail."""
+    tb = DedupEgressTB(dut)
+    await tb.start()
+
+    seq = 0x0B0B
+
+    await send_packet(tb, seq=seq, beats=2, verdict="skip")
+    await empty_cycles(tb)
+    assert tb.cmpl_events == [seq], f"completions {tb.cmpl_events}"
+    assert tb.fail_events == [], f"fails {tb.fail_events}"
+
+    await send_packet(tb, seq=seq, beats=2)
+    await empty_cycles(tb)
+    assert len(tb.delivered) == 2, "the copy after a skipped check passed"
+
+
+@cocotb.test()
+async def test_unrelated_seq_survives(dut):
+    """A completed seq must not drop a beat carrying a different seq."""
+    tb = DedupEgressTB(dut)
+    await tb.start()
+
+    await send_packet(tb, seq=0x0D0D, beats=2, verdict="pass")
+    await send_packet(tb, seq=0x0C0C, beats=2)
+    await empty_cycles(tb)
+
+    assert len(tb.delivered) == 4, "a non-matching beat was dropped"
+
+
+@cocotb.test()
+async def test_beats_before_seq_valid_are_not_compared(dut):
+    """The next packet's first beats carry the old seq with seq_valid low.
+
+    The old seq has just passed and is in the table, so without the
+    in_seq_valid qualification these beats would be dropped.
     """
     tb = DedupEgressTB(dut)
     await tb.start()
 
-    old_seq = 0x0A0A
-    new_seq = 0x0B0B
+    old = 0x7000
+    new = 0x7001
 
-    for seq in (0x0101, old_seq, 0x0202):
-        tb.complete(seq)
-        await tb.step()
+    await send_packet(tb, seq=old, beats=3, verdict="pass")
+    await send_packet(tb, seq=new, beats=4, seq_valid_from=2, stale_seq=old)
+    await empty_cycles(tb)
 
-    tb.present(seq=old_seq, sop=1)
-    tb.complete(new_seq)
-    got = await tb.step()
-    assert got["out_valid"] == 0, "table match was not dropped"
-
-    # new_seq went into the table on that same edge.
-    tb.present(seq=new_seq, sop=1)
-    got = await tb.step()
-    assert got["out_valid"] == 0, "the completion was not written to the table"
-
-
-@cocotb.test()
-async def test_unrelated_seq_survives_a_live_completion(dut):
-    """A completion must not drop a beat carrying a different seq."""
-    tb = DedupEgressTB(dut)
-    await tb.start()
-
-    tb.present(seq=0x0C0C, sop=1)
-    tb.complete(0x0D0D)
-    got = await tb.step()
-    assert got["out_valid"] == 1, "a non-matching beat was dropped by the bypass"
+    assert len(tb.delivered) == 7, (
+        f"{7 - len(tb.delivered)} beats of the next packet were dropped"
+    )

@@ -1,7 +1,7 @@
 // -----------------------------------------------------------------------------
 // feed_buffer
 //
-// Per feed FIFO storage between DEDUP_INGRESS and MARKET_LINE_ARBITER.
+// Per feed FIFO storage between DEDUP_INGRESS_SUM and MARKET_LINE_ARBITER.
 //
 // The arbiter serves one feed at a time. Without storage here the feeds it is
 // not serving would immediately backpressure their sources. Each feed gets its
@@ -23,7 +23,7 @@ module feed_buffer #(
     input  logic                           clk,
     input  logic                           rst_n,
 
-    // from DEDUP_INGRESS
+    // from DEDUP_INGRESS_SUM
     input  logic [N_FEEDS-1:0]             in_valid,
     output logic [N_FEEDS-1:0]             in_ready,
     input  logic [N_FEEDS-1:0][DATA_W-1:0] in_data,
@@ -32,6 +32,7 @@ module feed_buffer #(
     input  logic [N_FEEDS-1:0]             in_sop,
     input  logic [N_FEEDS-1:0]             in_eop,
     input  logic [N_FEEDS-1:0][$clog2(DATA_W/8)-1:0] in_byte_cnt,
+    input  logic [N_FEEDS-1:0][18:0]       in_beat_sum,
 
     // to MARKET_LINE_ARBITER
     output logic [N_FEEDS-1:0]             out_valid,
@@ -42,6 +43,7 @@ module feed_buffer #(
     output logic [N_FEEDS-1:0]             out_sop,
     output logic [N_FEEDS-1:0]             out_eop,
     output logic [N_FEEDS-1:0][$clog2(DATA_W/8)-1:0] out_byte_cnt,
+    output logic [N_FEEDS-1:0][18:0]       out_beat_sum,
 
     // from MARKET_LINE_ARBITER
     input  logic [N_FEEDS-1:0]             invalidate_feed
@@ -65,6 +67,7 @@ module feed_buffer #(
         logic                  sop;
         logic                  eop;
         logic [BYTE_CNT_W-1:0] byte_cnt;
+        logic [18:0]           beat_sum;
     } beat_t;
 
     localparam int BEAT_W = $bits(beat_t);
@@ -83,6 +86,7 @@ module feed_buffer #(
             assign in_beat.sop       = in_sop[f];
             assign in_beat.eop       = in_eop[f];
             assign in_beat.byte_cnt  = in_byte_cnt[f];
+            assign in_beat.beat_sum  = in_beat_sum[f];
 
             // -----------------------------------------------------------------
             // sticky invalidate
@@ -200,6 +204,7 @@ module feed_buffer #(
             assign out_sop[f]       = out_reg[f].sop;
             assign out_eop[f]       = out_reg[f].eop;
             assign out_byte_cnt[f]  = out_reg[f].byte_cnt;
+            assign out_beat_sum[f]  = out_reg[f].beat_sum;
 
         end
     endgenerate

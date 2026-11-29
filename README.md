@@ -12,12 +12,12 @@ is wired together.
 
 | Component | Status | WNS at 325 MHz |
 |---|---|---|
-| `seq_extract` | Implemented, verified, timing closed | +1.252 ns |
-| `dedup_ingress` | Implemented, verified, timing closed | +0.122 ns |
-| `feed_buffer` | Implemented, verified, timing closed | +0.497 ns |
-| `market_line_arbiter` | Implemented, verified, timing closed | +0.416 ns |
-| `dedup_egress` | Implemented, verified, timing closed | +1.260 ns |
-| `checksum` | Planned | |
+| `seq_extract_slice` | Implemented, verified, timing closed | +0.770 ns |
+| `dedup_ingress_sum` | Implemented, verified, timing closed | +0.013 ns |
+| `feed_buffer` | Implemented, verified, timing closed | +0.493 ns |
+| `market_line_arbiter` | Implemented, verified, timing closed | +0.230 ns |
+| `checksum` | Implemented, timing closed | +0.989 ns |
+| `dedup_egress` | Implemented, verified, timing closed | +0.050 ns |
 | `fix_tracker` | Planned | |
 | `timer` | Planned | |
 
@@ -32,11 +32,12 @@ exist and the pipeline is integrated.
 ```
 udp_parser/
 ├── docs/                 # system level design document and pipeline diagram
-├── seq_extract/          # sequence ID extraction at the head of the pipeline
-├── dedup_ingress/        # duplicate removal at the head of the pipeline
+├── seq_extract_slice/    # sequence ID extraction and checksum words, at the head of the pipeline
+├── dedup_ingress_sum/    # duplicate removal and the beat sum, at the head of the pipeline
 ├── feed_buffer/          # per feed FIFO storage
 ├── market_line_arbiter/  # redundant feed arbitration
-├── dedup_egress/         # duplicate removal at the tail of the pipeline
+├── checksum/             # checksum total of the served packet
+├── dedup_egress/         # checksum check and duplicate removal, at the tail of the pipeline
 ├── LICENSE
 └── README.md
 ```
@@ -47,7 +48,7 @@ and timing script, and `docs/` the design document with its diagrams. Each also
 has its own `README.md` covering what the block does, its results, and how to
 run its tests.
 
-The exception is `seq_extract`, which holds a per feed lane module verified in
+The exception is `seq_extract_slice`, which holds a per feed lane module verified in
 its own right, so it carries a nested `lane/` folder with its own `rtl/`,
 `verification/` and `sta/`. The shape is the same one level down. Its `docs/`
 covers both modules.

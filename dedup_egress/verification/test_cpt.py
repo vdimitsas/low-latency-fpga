@@ -1,45 +1,35 @@
 """Tests 5, 8, 9 and 13: the completed packets table.
 
-5. A completion is written whether or not it matched anything that cycle, and
-   is visible from the next cycle.
+A completion is a one beat packet that passes the check, so it writes one
+entry. A probe is a one beat packet with no verdict, so it writes nothing and
+only shows whether its seq is in the table.
+
+5. A completion is visible to the next packet.
 8. The table is circular: past CPT_DEPTH completions the oldest entry is
    overwritten.
 9. Chained: fill, wrap, evict a known seq, then present that exact seq and
-   watch it pass through. That is the bounded window limitation, tested as
-   intended behaviour rather than left as a surprise.
-13. A completion whose sequence number the table already holds is written
-   again and takes the next slot.
-
-step reads the DUT after the clock edge, so the beat presented in a call is
-already on the outputs when that call returns. One step per probe.
+   watch it pass through. That is the limitation of a table with
+   CPT_DEPTH entries, tested as intended behaviour.
+13. A completion whose seq the table already holds is written again and takes
+   the next slot.
 """
 
 import cocotb
 
-from dedup_egress_common import CPT_DEPTH, DedupEgressTB
-
-
-async def probe(tb, seq):
-    """Present one SOP beat carrying seq and return the cycle it appears in."""
-    tb.present(seq=seq, sop=1)
-    return await tb.step()
+from dedup_egress_common import CPT_DEPTH, DedupEgressTB, complete, probe
 
 
 @cocotb.test()
-async def test_completion_is_written_without_a_match(dut):
-    """5. The stream is idle when the completion arrives, it still lands."""
+async def test_completion_is_written(dut):
+    """5. A completed seq is in the table afterwards."""
     tb = DedupEgressTB(dut)
     await tb.start()
 
     seq = 0x1234
+    await complete(tb, seq)
 
-    tb.complete(seq)
-    await tb.step()
-
-    got = await probe(tb, seq)
-    assert got["out_valid"] == 0, (
-        "a completion with no concurrent traffic was not written to the CPT"
-    )
+    delivered = await probe(tb, seq)
+    assert not delivered, "the completion was not written to the CPT"
 
 
 @cocotb.test()
@@ -48,15 +38,17 @@ async def test_write_pointer_advances(dut):
     tb = DedupEgressTB(dut)
     await tb.start()
 
-    seqs = [0x300 + i for i in range(CPT_DEPTH)]
+    seqs = []
+    for i in range(CPT_DEPTH):
+        seqs.append(0x300 + i)
+
     for seq in seqs:
-        tb.complete(seq)
-        await tb.step()
+        await complete(tb, seq)
 
     # Every one of them must still be held: the table is exactly full.
     for seq in seqs:
-        got = await probe(tb, seq)
-        assert got["out_valid"] == 0, (
+        delivered = await probe(tb, seq)
+        assert not delivered, (
             f"seq {seq:#x} was lost, the write pointer is not advancing cleanly"
         )
 
@@ -68,52 +60,44 @@ async def test_table_wraps_and_evicts_oldest(dut):
     await tb.start()
 
     first = 0x900
-    seqs = [first + i for i in range(CPT_DEPTH)]
+    seqs = []
+    for i in range(CPT_DEPTH):
+        seqs.append(first + i)
+
     for seq in seqs:
-        tb.complete(seq)
-        await tb.step()
+        await complete(tb, seq)
 
     # One more completion evicts `first`.
     evictor = 0x9FF
-    tb.complete(evictor)
-    await tb.step()
+    await complete(tb, evictor)
 
-    got = await probe(tb, first)
-    assert got["out_valid"] == 1, "the oldest entry was not evicted on wrap"
+    delivered = await probe(tb, first)
+    assert delivered, "the oldest entry was not evicted on wrap"
 
     # Everything newer is still held.
     for seq in seqs[1:] + [evictor]:
-        got = await probe(tb, seq)
-        assert got["out_valid"] == 0, (
+        delivered = await probe(tb, seq)
+        assert not delivered, (
             f"seq {seq:#x} should still be in the table after one eviction"
         )
 
 
 @cocotb.test()
 async def test_straggler_outside_the_window(dut):
-    """9. A copy whose seq has aged out of the table passes through.
-
-    This is the documented limitation of a bounded window, not a bug. The test
-    exists so that if the eviction policy ever changes, this changes with it
-    deliberately rather than silently.
-    """
+    """9. A copy whose seq has aged out of the table passes through."""
     tb = DedupEgressTB(dut)
     await tb.start()
 
     straggler = 0xDEAD
 
-    # The straggler's packet completes first.
-    tb.complete(straggler)
-    await tb.step()
+    await complete(tb, straggler)
 
-    # Then enough traffic completes to push it entirely out of the window.
     for i in range(CPT_DEPTH):
-        tb.complete(0xE000 + i)
-        await tb.step()
+        await complete(tb, 0xE000 + i)
 
-    got = await probe(tb, straggler)
-    assert got["out_valid"] == 1, (
-        "expected the evicted straggler to pass through the bounded window"
+    delivered = await probe(tb, straggler)
+    assert delivered, (
+        "expected the evicted straggler to pass through the table"
     )
 
 
@@ -121,8 +105,8 @@ async def test_straggler_outside_the_window(dut):
 async def test_repeated_completion_takes_a_slot(dut):
     """13. The same seq completing twice occupies two entries.
 
-    Nothing suppresses a repeat, so the second write takes the next slot and
-    pushes out whatever was in it.
+    The second copy is dropped, but it still passes the check, so it writes
+    again and pushes out whatever was in the next slot.
     """
     tb = DedupEgressTB(dut)
     await tb.start()
@@ -132,19 +116,14 @@ async def test_repeated_completion_takes_a_slot(dut):
         seqs.append(0xB00 + i)
 
     for seq in seqs:
-        tb.complete(seq)
-        await tb.step()
+        await complete(tb, seq)
 
     # Complete the newest entry again. The table is full, so this takes the
     # slot the oldest entry is in.
-    tb.complete(seqs[-1])
-    await tb.step()
+    await complete(tb, seqs[-1])
 
-    got = await probe(tb, seqs[0])
-    assert got["out_valid"] == 1, (
-        "the repeat did not take a slot, so the oldest entry survived"
-    )
+    delivered = await probe(tb, seqs[0])
+    assert delivered, "the repeat did not take a slot, so the oldest survived"
 
-    # The repeated seq is still held.
-    got = await probe(tb, seqs[-1])
-    assert got["out_valid"] == 0, "the repeated seq is not in the table"
+    delivered = await probe(tb, seqs[-1])
+    assert not delivered, "the repeated seq is not in the table"

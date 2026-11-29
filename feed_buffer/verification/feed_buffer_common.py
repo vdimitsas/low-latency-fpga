@@ -6,6 +6,11 @@ dimensional ports into single vectors. Feed f lives in bits [f*W : (f+1)*W).
 feed_buffer registers its output, so outputs are a function of state, not of
 this cycle's inputs. Every helper here therefore drives early in the cycle and
 samples late, after the combinational ready and valid logic has settled.
+
+Every beat also carries a 19-bit beat sum. Unless a test gives one, the beat
+sum is a fixed function of the beat's data and sequence number, so a beat
+built in a test for comparison carries the same value the stimulus drove, and
+a beat sum that left its beat would show up as a mismatch.
 """
 
 import os
@@ -31,6 +36,16 @@ BYTES_PER_BEAT = DATA_W // 8
 BYTE_CNT_W = (BYTES_PER_BEAT - 1).bit_length()
 BYTE_CNT_MAX = BYTES_PER_BEAT - 1
 
+BEAT_SUM_W = 19
+BEAT_SUM_MASK = (1 << BEAT_SUM_W) - 1
+
+
+def default_beat_sum(data, seq):
+    """A beat sum that changes from beat to beat and covers all 19 bits."""
+    data &= DATA_MASK
+    seq &= SEQ_MASK
+    return ((data * 0x9E3779B1) ^ (data >> 23) ^ (seq * 0x85EB)) & BEAT_SUM_MASK
+
 
 def _pack(values, width):
     word = 0
@@ -51,13 +66,18 @@ def _bits(word, count):
 class Beat:
     """One beat as it moves through the model."""
 
-    def __init__(self, data, seq, sop, eop, seq_valid=1, byte_cnt=BYTE_CNT_MAX):
+    def __init__(self, data, seq, sop, eop, seq_valid=1, byte_cnt=BYTE_CNT_MAX,
+                 beat_sum=None):
         self.data = data & DATA_MASK
         self.seq = seq & SEQ_MASK
         self.sop = sop
         self.eop = eop
         self.seq_valid = seq_valid
         self.byte_cnt = byte_cnt
+        if beat_sum is None:
+            self.beat_sum = default_beat_sum(data, seq)
+        else:
+            self.beat_sum = beat_sum & BEAT_SUM_MASK
 
     def __eq__(self, other):
         return (
@@ -67,13 +87,15 @@ class Beat:
             and self.eop == other.eop
             and self.seq_valid == other.seq_valid
             and self.byte_cnt == other.byte_cnt
+            and self.beat_sum == other.beat_sum
         )
 
     def __repr__(self):
         return (
             f"Beat(data={self.data:#x}, seq={self.seq:#x}, "
             f"sop={self.sop}, eop={self.eop}, "
-            f"seq_valid={self.seq_valid}, byte_cnt={self.byte_cnt})"
+            f"seq_valid={self.seq_valid}, byte_cnt={self.byte_cnt}, "
+            f"beat_sum={self.beat_sum:#x})"
         )
 
 
@@ -200,14 +222,15 @@ class FeedBufferTB:
         self.in_eop = [0] * self.n_feeds
         self.in_seq_valid = [1] * self.n_feeds
         self.in_byte_cnt = [BYTE_CNT_MAX] * self.n_feeds
+        self.in_beat_sum = [0] * self.n_feeds
         self.out_ready = [1] * self.n_feeds
         self.invalidate_feed = [0] * self.n_feeds
 
     def present(self, feed, data=0, seq=0, sop=0, eop=0, valid=1,
-                seq_valid=1, byte_cnt=None):
+                seq_valid=1, byte_cnt=None, beat_sum=None):
         """Stage one feed's stimulus for the coming cycle.
 
-        byte_cnt defaults to a full beat.
+        byte_cnt defaults to a full beat, and beat_sum to default_beat_sum.
         """
         self.in_valid[feed] = valid
         self.in_data[feed] = data
@@ -219,6 +242,10 @@ class FeedBufferTB:
             self.in_byte_cnt[feed] = BYTE_CNT_MAX
         else:
             self.in_byte_cnt[feed] = byte_cnt
+        if beat_sum is None:
+            self.in_beat_sum[feed] = default_beat_sum(data, seq)
+        else:
+            self.in_beat_sum[feed] = beat_sum & BEAT_SUM_MASK
 
     def idle_feeds(self):
         for f in range(self.n_feeds):
@@ -238,6 +265,7 @@ class FeedBufferTB:
         d.in_seq_flat.value = _pack(self.in_seq, SEQ_W)
         d.in_seq_valid.value = _pack(self.in_seq_valid, 1)
         d.in_byte_cnt_flat.value = _pack(self.in_byte_cnt, BYTE_CNT_W)
+        d.in_beat_sum_flat.value = _pack(self.in_beat_sum, BEAT_SUM_W)
         d.out_ready.value = _pack(self.out_ready, 1)
         d.invalidate_feed.value = _pack(self.invalidate_feed, 1)
 
@@ -253,6 +281,8 @@ class FeedBufferTB:
             "out_seq_valid": _bits(int(d.out_seq_valid.value), self.n_feeds),
             "out_byte_cnt": _unpack(int(d.out_byte_cnt_flat.value), BYTE_CNT_W,
                                     self.n_feeds),
+            "out_beat_sum": _unpack(int(d.out_beat_sum_flat.value), BEAT_SUM_W,
+                                    self.n_feeds),
         }
 
     def out_beat(self, got, feed):
@@ -264,6 +294,7 @@ class FeedBufferTB:
             got["out_eop"][feed],
             got["out_seq_valid"][feed],
             got["out_byte_cnt"][feed],
+            got["out_beat_sum"][feed],
         )
 
     async def start(self):
@@ -301,6 +332,7 @@ class FeedBufferTB:
                     self.in_eop[f],
                     self.in_seq_valid[f],
                     self.in_byte_cnt[f],
+                    self.in_beat_sum[f],
                 ))
             else:
                 beats.append(None)

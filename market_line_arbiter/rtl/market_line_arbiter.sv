@@ -15,6 +15,7 @@ module market_line_arbiter #(
     input  logic [SEQ_W-1:0]     feed_seq  [NUM_FEEDS],
     input  logic [NUM_FEEDS-1:0] feed_seq_valid,
     input  logic [$clog2(DATA_W/8)-1:0] feed_byte_cnt [NUM_FEEDS],
+    input  logic [18:0]          feed_beat_sum [NUM_FEEDS],
     input  logic                 out_ready,
     input  logic [NUM_FEEDS-1:0] fix_avail,
     output logic [NUM_FEEDS-1:0] in_ready,
@@ -26,6 +27,7 @@ module market_line_arbiter #(
     output logic                 out_sop,
     output logic                 out_eop,
     output logic [$clog2(DATA_W/8)-1:0] out_byte_cnt,
+    output logic [18:0]          out_beat_sum,
     output logic [FEED_ID_W-1:0] out_feed,
     output logic [FEED_ID_W-1:0] fix_served_feed,
     output logic                 fix_served_valid
@@ -53,12 +55,14 @@ logic [SEQ_W-1:0]  serve_seq_c,  serve_seq_q;
 logic [DATA_W-1:0] serve_data_c, serve_data_q;
 logic              serve_seq_valid_c, serve_seq_valid_q;
 logic [BYTE_CNT_W-1:0] serve_byte_cnt_c, serve_byte_cnt_q;
+logic [18:0]           serve_beat_sum_c, serve_beat_sum_q;
 
-logic [NUM_FEEDS-1:0] eff_valid, eff_sop, eff_eop;
-logic [SEQ_W-1:0]     eff_seq  [NUM_FEEDS];
-logic [DATA_W-1:0]    eff_data [NUM_FEEDS];
-logic [NUM_FEEDS-1:0] eff_seq_valid;
-logic [BYTE_CNT_W-1:0] eff_byte_cnt [NUM_FEEDS];
+logic [NUM_FEEDS-1:0] sel_input_valid, sel_input_sop, sel_input_eop;
+logic [SEQ_W-1:0]     sel_input_seq  [NUM_FEEDS];
+logic [DATA_W-1:0]    sel_input_data [NUM_FEEDS];
+logic [NUM_FEEDS-1:0] sel_input_seq_valid;
+logic [BYTE_CNT_W-1:0] sel_input_byte_cnt [NUM_FEEDS];
+logic [18:0]           sel_input_beat_sum [NUM_FEEDS];
 
 logic [NUM_FEEDS-1:0] skid_valid,     skid_valid_nxt;
 logic [DATA_W-1:0]    skid_data      [NUM_FEEDS];
@@ -70,6 +74,8 @@ logic [SEQ_W-1:0]     skid_seq_nxt   [NUM_FEEDS];
 logic [NUM_FEEDS-1:0] skid_seq_valid, skid_seq_valid_nxt;
 logic [BYTE_CNT_W-1:0] skid_byte_cnt     [NUM_FEEDS];
 logic [BYTE_CNT_W-1:0] skid_byte_cnt_nxt [NUM_FEEDS];
+logic [18:0]           skid_beat_sum     [NUM_FEEDS];
+logic [18:0]           skid_beat_sum_nxt [NUM_FEEDS];
 
 logic [HICCUP_W-1:0]  hiccup_cnt, hiccup_cnt_nxt;
 logic                 giveup;
@@ -87,15 +93,16 @@ logic [NUM_FEEDS-1:0] invalidate_feed_q;
 // STAGE 1 — all live/combinational
 // =================================================================
 
-always_comb begin : eff_view
+always_comb begin : sel_input_mux
     for (int i = 0; i < NUM_FEEDS; i++) begin
-        eff_valid[i] = skid_valid[i] || feed_valid[i];
-        eff_sop[i]   = skid_valid[i] ? skid_sop[i]  : feed_sop[i];
-        eff_eop[i]   = skid_valid[i] ? skid_eop[i]  : feed_eop[i];
-        eff_seq[i]   = skid_valid[i] ? skid_seq[i]  : feed_seq[i];
-        eff_data[i]  = skid_valid[i] ? skid_data[i] : feed_data[i];
-        eff_seq_valid[i] = skid_valid[i] ? skid_seq_valid[i] : feed_seq_valid[i];
-        eff_byte_cnt[i]  = skid_valid[i] ? skid_byte_cnt[i]  : feed_byte_cnt[i];
+        sel_input_valid[i] = skid_valid[i] || feed_valid[i];
+        sel_input_sop[i]   = skid_valid[i] ? skid_sop[i]  : feed_sop[i];
+        sel_input_eop[i]   = skid_valid[i] ? skid_eop[i]  : feed_eop[i];
+        sel_input_seq[i]   = skid_valid[i] ? skid_seq[i]  : feed_seq[i];
+        sel_input_data[i]  = skid_valid[i] ? skid_data[i] : feed_data[i];
+        sel_input_seq_valid[i] = skid_valid[i] ? skid_seq_valid[i] : feed_seq_valid[i];
+        sel_input_byte_cnt[i]  = skid_valid[i] ? skid_byte_cnt[i]  : feed_byte_cnt[i];
+        sel_input_beat_sum[i]  = skid_valid[i] ? skid_beat_sum[i]  : feed_beat_sum[i];
     end
 end
 
@@ -112,7 +119,7 @@ always_comb begin : serve_mux
     automatic logic picked;
 
     sticky = |serve_feed_q && !serve_eop_q &&
-             !(|(invalidate_feed_q & ~eff_valid));
+             !(|(invalidate_feed_q & ~sel_input_valid));
 
     serve_feed = serve_feed_q;
     picked     = 1'b0;
@@ -124,26 +131,28 @@ always_comb begin : serve_mux
                 picked     = 1'b1;
             end
         for (int i = 0; i < NUM_FEEDS; i++)
-            if (!picked && eff_valid[i]) begin
+            if (!picked && sel_input_valid[i]) begin
                 serve_feed = NUM_FEEDS'(1) << i;
                 picked     = 1'b1;
             end
     end
 
-    serve_valid_c = |(serve_feed & eff_valid);
-    serve_sop_c   = |(serve_feed & eff_sop);
-    serve_eop_c   = |(serve_feed & eff_eop);
+    serve_valid_c = |(serve_feed & sel_input_valid);
+    serve_sop_c   = |(serve_feed & sel_input_sop);
+    serve_eop_c   = |(serve_feed & sel_input_eop);
     // OR-reduction instead of sequential priority chain — flattens
     // the mux from 4 LUT levels down to ~2, since it no longer
     // depends on evaluation order (serve_feed is always one-hot)
-    serve_seq_valid_c = |(serve_feed & eff_seq_valid);
+    serve_seq_valid_c = |(serve_feed & sel_input_seq_valid);
     serve_seq_c  = '0;
     serve_data_c = '0;
     serve_byte_cnt_c = '0;
+    serve_beat_sum_c = '0;
     for (int i = 0; i < NUM_FEEDS; i++) begin
-        serve_seq_c  |= eff_seq[i]  & {SEQ_W{serve_feed[i]}};
-        serve_data_c |= eff_data[i] & {DATA_W{serve_feed[i]}};
-        serve_byte_cnt_c |= eff_byte_cnt[i] & {BYTE_CNT_W{serve_feed[i]}};
+        serve_seq_c  |= sel_input_seq[i]  & {SEQ_W{serve_feed[i]}};
+        serve_data_c |= sel_input_data[i] & {DATA_W{serve_feed[i]}};
+        serve_byte_cnt_c |= sel_input_byte_cnt[i] & {BYTE_CNT_W{serve_feed[i]}};
+        serve_beat_sum_c |= sel_input_beat_sum[i] & {19{serve_feed[i]}};
     end
 end
 
@@ -156,6 +165,7 @@ always_comb begin : skid_upd
         skid_seq_nxt[i]   = skid_seq[i];
         skid_seq_valid_nxt[i] = skid_seq_valid[i];
         skid_byte_cnt_nxt[i]  = skid_byte_cnt[i];
+        skid_beat_sum_nxt[i]  = skid_beat_sum[i];
 
         if (skid_valid[i]) begin
             if (serve_feed[i] && out_ready) begin
@@ -166,6 +176,7 @@ always_comb begin : skid_upd
                     skid_seq_nxt[i]  = feed_seq[i];
                     skid_seq_valid_nxt[i] = feed_seq_valid[i];
                     skid_byte_cnt_nxt[i]  = feed_byte_cnt[i];
+                    skid_beat_sum_nxt[i]  = feed_beat_sum[i];
                 end else begin
                     skid_valid_nxt[i] = 1'b0;
                 end
@@ -178,6 +189,7 @@ always_comb begin : skid_upd
             skid_seq_nxt[i]   = feed_seq[i];
             skid_seq_valid_nxt[i] = feed_seq_valid[i];
             skid_byte_cnt_nxt[i]  = feed_byte_cnt[i];
+            skid_beat_sum_nxt[i]  = feed_beat_sum[i];
         end
     end
 end
@@ -200,6 +212,7 @@ always_ff @(posedge clk) begin : stage1_ff
         serve_data_q  <= '0;
         serve_seq_valid_q <= 1'b0;
         serve_byte_cnt_q  <= '0;
+        serve_beat_sum_q  <= '0;
         skid_valid    <= '0;
         skid_sop      <= '0;
         skid_eop      <= '0;
@@ -213,6 +226,7 @@ always_ff @(posedge clk) begin : stage1_ff
         serve_data_q  <= serve_data_c;
         serve_seq_valid_q <= serve_seq_valid_c;
         serve_byte_cnt_q  <= serve_byte_cnt_c;
+        serve_beat_sum_q  <= serve_beat_sum_c;
         skid_valid    <= skid_valid_nxt;
         skid_sop      <= skid_sop_nxt;
         skid_eop      <= skid_eop_nxt;
@@ -224,6 +238,7 @@ always_ff @(posedge clk) begin
     skid_data <= skid_data_nxt;
     skid_seq  <= skid_seq_nxt;
     skid_byte_cnt <= skid_byte_cnt_nxt;
+    skid_beat_sum <= skid_beat_sum_nxt;
 end
 
 // =================================================================
@@ -285,6 +300,7 @@ always_comb begin : output_drive
     out_sop   = serve_sop_q;
     out_eop   = serve_eop_q;
     out_byte_cnt  = serve_byte_cnt_q;
+    out_beat_sum  = serve_beat_sum_q;
 
     out_feed = '0;
     for (int i = 0; i < NUM_FEEDS; i++)

@@ -34,6 +34,7 @@ async def reset_dut(dut):
     dut.feed_seq_flat.value  = 0
     dut.feed_seq_valid.value = 0
     dut.feed_byte_cnt_flat.value = 0
+    dut.feed_beat_sum_flat.value = 0
     dut.out_ready.value      = 1
     dut.fix_avail.value      = 0
     await ClockCycles(dut.clk, 3)

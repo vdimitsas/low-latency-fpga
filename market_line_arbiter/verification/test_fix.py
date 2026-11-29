@@ -3,7 +3,7 @@
 #
 # serve_feed_q resets to '0 (not seeded to feed 0), so sticky is
 # false on cycle one regardless — serve_mux runs its real priority
-# order (fix first, then lowest eff_valid) from the very first
+# order (fix first, then lowest sel_input_valid) from the very first
 # cycle. A fix ALWAYS wins immediately, even against a lower-index
 # normal feed, even on cycle one. No index-race exception exists.
 #

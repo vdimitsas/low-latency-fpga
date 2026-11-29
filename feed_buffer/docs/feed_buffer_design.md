@@ -2,7 +2,7 @@
 
 ## 1. Purpose and scope
 
-`feed_buffer` holds per feed FIFO storage between `dedup_ingress` and
+`feed_buffer` holds per feed FIFO storage between `dedup_ingress_sum` and
 `market_line_arbiter`.
 
 The arbiter serves one feed at a time and holds that choice for a whole packet.
@@ -58,6 +58,7 @@ alongside `N_FEEDS` being at least one and `FIFO_DEPTH` at least two.
 | `in_sop` | in | `N_FEEDS` | Start of packet. |
 | `in_eop` | in | `N_FEEDS` | End of packet. |
 | `in_byte_cnt` | in | `N_FEEDS` x `$clog2(DATA_W/8)` | Index of the last valid byte in the beat. |
+| `in_beat_sum` | in | `N_FEEDS` x 19 | Sum of the beat's words for the UDP checksum, from `dedup_ingress_sum`. |
 | `out_valid` | out | `N_FEEDS` | Per feed. |
 | `out_ready` | in | `N_FEEDS` | Per feed, from the arbiter. |
 | `out_data` | out | `N_FEEDS` x `DATA_W` | |
@@ -66,6 +67,7 @@ alongside `N_FEEDS` being at least one and `FIFO_DEPTH` at least two.
 | `out_sop` | out | `N_FEEDS` | |
 | `out_eop` | out | `N_FEEDS` | |
 | `out_byte_cnt` | out | `N_FEEDS` x `$clog2(DATA_W/8)` | |
+| `out_beat_sum` | out | `N_FEEDS` x 19 | |
 | `invalidate_feed` | in | `N_FEEDS` | From the arbiter, one bit per feed. |
 
 ### Handshake
@@ -81,10 +83,11 @@ second term. Section 5 covers why.
 
 ### Beat format
 
-A beat carries the payload, the sequence number, `sop` and `eop`. A single beat
-packet has both `sop` and `eop` set. The sequence number is present on every
-beat, having been extracted from the first beat's payload by `dedup_ingress`
-and re-emitted per beat, so this block does not parse anything.
+A beat carries the payload, the sequence number, `sop`, `eop`, the byte count
+and the beat sum. A single beat packet has both `sop` and `eop` set. The
+sequence number is extracted by `seq_extract_slice` and re-emitted on every beat
+by `dedup_ingress_sum`, so this block does not parse anything. The beat sum is
+the sum of the beat's words for the UDP checksum, added by `dedup_ingress_sum`.
 
 ### `invalidate_feed`
 
@@ -101,14 +104,14 @@ between them except the clock and reset, which is what keeps feeds independent.
 
 ![one slice](images/feed_buffer_slice.svg)
 
-`in_beat` is the six input fields packed into one value. It goes two places:
+`in_beat` is the seven input fields packed into one value. It goes two places:
 the FIFO write port, and the bypass leg of the mux. Only one of the two is taken
 in any cycle.
 
 ### `beat_t`
 
-The six fields are packed into a struct so the FIFO stores one value rather
-than six:
+The seven fields are packed into a struct so the FIFO stores one value rather
+than seven:
 
 ```systemverilog
 typedef struct packed {
@@ -118,14 +121,15 @@ typedef struct packed {
     logic                  sop;
     logic                  eop;
     logic [BYTE_CNT_W-1:0] byte_cnt;
+    logic [18:0]           beat_sum;
 } beat_t;
 ```
 
-At the defaults that is 102 bits. The width is taken as `$bits(beat_t)` rather
+At the defaults that is 121 bits. The width is taken as `$bits(beat_t)` rather
 than written out, so adding a field cannot leave the FIFO width behind.
 
 The struct is declared inside `feed_buffer` and does not leave it. The ports
-either side are flat, so `dedup_ingress` and `market_line_arbiter` need to know
+either side are flat, so `dedup_ingress_sum` and `market_line_arbiter` need to know
 nothing about it, and neither had to change to accommodate it.
 
 ### `sync_fifo`
@@ -294,12 +298,12 @@ write side.
 
 ### The beat is a struct, and it stays local
 
-Packing the six fields into `beat_t` means the FIFO stores and returns one
+Packing the seven fields into `beat_t` means the FIFO stores and returns one
 value. The width is `$bits(beat_t)`, so adding a field cannot leave the FIFO
 behind.
 
 The struct is declared inside `feed_buffer`. The ports either side are flat, so
-`dedup_ingress` and `market_line_arbiter` did not have to change, and neither
+`dedup_ingress_sum` and `market_line_arbiter` did not have to change, and neither
 has to know the type exists.
 
 ### `sync_fifo` is a separate module
@@ -326,7 +330,7 @@ as the silence lasts.
 Synthesised for Xilinx Kintex-7 `xc7k160tffg676-3` at 325 MHz, a 3.077 ns
 period.
 
-**WNS +0.497 ns** post synthesis.
+**WNS +0.493 ns** post synthesis.
 
 Reproduce with:
 
@@ -369,6 +373,11 @@ assert the outputs themselves.
 A beat counts as taken when `out_valid` and `out_ready` are both high, so a beat
 held across a stall is recorded once rather than every cycle it sits in the
 register.
+
+Unless a test sets it, a beat's sum is a fixed function of its data and
+sequence number. A beat built in a test for comparison therefore carries the
+same sum the stimulus drove, and a sum that left its beat shows up as a
+mismatch.
 
 ### `sync_fifo`
 

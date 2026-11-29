@@ -1,6 +1,6 @@
 # feed_buffer
 
-The **feed_buffer** block holds per feed FIFO storage between `dedup_ingress`
+The **feed_buffer** block holds per feed FIFO storage between `dedup_ingress_sum`
 and `market_line_arbiter`, so that a feed waiting its turn does not lose data
 and does not block any other feed.
 
@@ -25,7 +25,7 @@ How each of those works is in
 
 ## Timing
 
-Closes at 325 MHz on a Xilinx Kintex-7 `xc7k160tffg676-3`, WNS **+0.497 ns**
+Closes at 325 MHz on a Xilinx Kintex-7 `xc7k160tffg676-3`, WNS **+0.493 ns**
 post synthesis.
 
 ```bash
