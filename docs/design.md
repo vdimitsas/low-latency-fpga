@@ -8,8 +8,6 @@ The parser is under active development. Individual components are designed, impl
 
 This design covers the transport layer: taking packets off redundant UDP feeds, removing duplicates, arbitrating between lines, and validating them. Decoding the exchange specific message format carried inside the payload is a separate concern and sits downstream of this pipeline.
 
-It is written for engineers evaluating or working with the design: readers who want to understand what the parser is intended to do, how its stages fit together, and where the project currently stands.
-
 2. Context
 
 Exchanges distribute market data over UDP, typically as multiple redundant feeds. The same logical stream is published on several lines so that a receiver can tolerate loss on any one of them: if a packet is dropped or delayed on one feed, the same packet is expected to arrive on another.
@@ -72,7 +70,7 @@ FEED_BUFFER takes no completion feedback and holds no table of completed packets
 
 Latency through this stage is a range rather than a fixed number: minimum on the bypass path, and bounded above by FIFO depth and how long a feed waits to be served.
 
-MARKET_LINE_ARBITER picks which feed goes downstream, keeps that choice for the whole packet, and gives up on a feed that goes quiet in the middle of a packet for a parameterisable number of cycles. When it gives up, it sends an invalidate vector to FEED_BUFFER, one bit per feed, telling it to clear what is left of that packet so the leftover part is never sent on as a fragment.
+MARKET_LINE_ARBITER picks which feed goes downstream, keeps that choice for the whole packet, and gives up on a feed that goes quiet in the middle of a packet for a parameterisable number of cycles. When it gives up, it sends an invalidate vector to FEED_BUFFER, one bit per feed, telling it to clear what is left of that packet so the leftover part is never sent on as a fragment. When FIX_TRACKER marks a feed as having a fix, the arbiter picks that feed first. It reports the feed and sequence ID of each packet it serves from it back to FIX_TRACKER.
 
 CHECKSUM adds the beat sums of the served packet into a 26-bit total and hands it to DEDUP_EGRESS with the EOP beat. A UDP checksum field of 0x0000 means the sender did not compute one, and CHECKSUM flags the packet so that the check is skipped.
 
@@ -84,7 +82,7 @@ DEDUP_EGRESS holds the same kind of table as DEDUP_INGRESS_SUM and drops any bea
 
 Satellite logic
 
-FIX_TRACKER keeps track of packets whose checksum failed. DEDUP_EGRESS tells it which packet went bad, and from then on it watches the stream coming out of DEDUP_INGRESS_SUM for a fresh copy of that packet. As soon as a copy arrives on any feed, it tells the arbiter to prefer that feed.
+FIX_TRACKER keeps track of packets whose checksum failed. DEDUP_EGRESS tells it which packet went bad, and from then on it watches the stream coming out of DEDUP_INGRESS_SUM for a fresh copy of that packet. As soon as a copy arrives on any feed, it tells the arbiter to prefer that feed. It clears the entry when the arbiter reports that packet's sequence ID as served.
 
 It does not wait for the new copy to be validated first. Waiting for the checksum check to confirm the replacement would add a full round trip before the arbiter is even told the packet is available, so FIX_TRACKER acts on arrival instead. If the replacement also fails its checksum, DEDUP_EGRESS reports the failure again and FIX_TRACKER simply starts watching for the next copy. The process repeats until a good copy gets through or the timer runs out.
 

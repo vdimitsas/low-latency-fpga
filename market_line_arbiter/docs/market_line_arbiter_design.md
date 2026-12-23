@@ -6,10 +6,6 @@ This document describes the microarchitecture of `market_line_arbiter`, the comp
 
 The system-level design document covers what this component does within the parser and how it connects to the stages around it. This document goes one level deeper: the internal pipeline structure, the key design decisions and the reasoning behind them, the starvation and recovery mechanism, timing closure results, and the verification approach used to validate it.
 
-Timing-sensitive behaviour is described cycle accurately. Where a sequence of events matters, such as arming, confirming, and releasing during starvation, each step is given its exact cycle number rather than a general description, so the mechanism can be checked directly against the RTL or a waveform.
-
-It is written for engineers reviewing or modifying this component directly: readers who need to understand not just its behaviour at the interface, but why the RTL is built the way it is.
-
 ### Known limits
 
 **Only verified at four feeds.** `NUM_FEEDS` is a parameter, but the entire test suite runs at 4. The RTL is written generically and nothing in it assumes a specific feed count, but that is untested. Higher feed counts would also deepen the selection logic, so the timing result in section 6 should not be assumed to hold as the count grows.
@@ -47,7 +43,7 @@ All ports are synchronous to `clk` and reset by the active-low `rst_n`.
 | `feed_seq_valid` | `NUM_FEEDS` | Sequence number valid per feed. |
 | `feed_byte_cnt` | `NUM_FEEDS` x `$clog2(DATA_W/8)` | Index of the last valid byte in the beat, per feed. |
 | `feed_beat_sum` | `NUM_FEEDS` x 19 | Sum of the beat's words for the UDP checksum, per feed. |
-| `fix_avail` | `NUM_FEEDS` | Set by FIX_TRACKER to mark which feed currently carries a preferred, corrected packet. |
+| `fix_avail` | `NUM_FEEDS` | Set by FIX_TRACKER on a feed that has a fix in its queue. |
 
 ### Per-feed outputs
 
@@ -74,8 +70,9 @@ All ports are synchronous to `clk` and reset by the active-low `rst_n`.
 
 | Port | Width | Description |
 |---|---|---|
-| `fix_served_feed` | `FEED_ID_W` | Same value as `out_feed`, valid when the served beat came from a fix. |
-| `fix_served_valid` | 1 | High when the currently served beat is a fix. |
+| `fix_served_feed` | `FEED_ID_W` | Same value as `out_feed`. |
+| `fix_served_seq` | `SEQ_W` | Same value as `out_seq`. |
+| `fix_served_valid` | 1 | High on the beat that carries the sequence ID, when the served feed has `fix_avail` set. |
 
 ## 3. Microarchitecture
 
@@ -171,6 +168,14 @@ Intuitively they would be poor choices anyway. Declaring a feed dead after a sin
 
 At `HICCUP_CYCLES = 3`, `ARM_CNT` is 0, which is also the counter's reset value. The arm comparison is therefore true whenever the counter sits at zero, including immediately after a successful transfer clears it. This is why the arm condition carries `&& !serve_valid_q`: without it, the arbiter armed during the first valid beat of a packet and produced two invalidate pulses instead of one. The gate restricts arming to genuine silence.
 
+### Why fix reporting carries the sequence ID
+
+`fix_avail` marks a feed, not a packet, so FIX_TRACKER needs the sequence ID to know which packet was served.
+
+For example, feed C loses packet 41 on the wire and delivers 42, which fails its checksum. FIX_TRACKER waits for a new copy of 42. Feed B has 41 and then 42 in its queue, so `fix_avail` is set for feed B. The arbiter serves 41 first.
+
+Without the sequence ID, FIX_TRACKER only knows that feed B was served. It takes 41 for the fix and clears its entry while 42 is still in the queue. With the sequence ID, it sees 41 and keeps waiting, then clears its entry when 42 is served.
+
 ## 6. Timing
 
 ### Setup
@@ -189,7 +194,7 @@ All constraints are met. Worst negative slack on setup is +0.230 ns, 0 failing e
 
 The component is verified in simulation with cocotb driving Verilator. Tests are Python, the DUT is wrapped in a thin SystemVerilog wrapper (`market_line_arbiter_tb_wrap.sv`) that flattens the packed array ports so cocotb can drive them per feed.
 
-Two layers: directed tests that target specific mechanisms, and a random test checked against a golden model. The full suite is 32 tests, all passing. The RTL was mutated to check the tests catch what they claim to.
+Two layers: directed tests that target specific mechanisms, and a random test checked against a golden model. The full suite is 34 tests, all passing. The RTL was mutated to check the tests catch what they claim to.
 
 ### Directed tests
 
@@ -199,7 +204,7 @@ Six files, each covering one area:
 |---|---|
 | `test_mainstream.py` | Normal traffic, packet atomicity, feed handoff at EOP. |
 | `test_backpressure.py` | `out_ready` deassertion, skid buffer fill and drain, counter freeze during stalls. |
-| `test_fix.py` | `fix_avail` preference, `fix_served_valid` and `fix_served_feed` reporting. |
+| `test_fix.py` | `fix_avail` preference, `fix_served_valid`, `fix_served_feed` and `fix_served_seq` reporting, and an older packet queued ahead of the fix. |
 | `test_hiccup.py` | The arm, confirm, release sequence and the `invalidate_feed` pulse. |
 | `test_fix_hiccup.py` | Fix preference interacting with a giveup in progress. |
 | `test_hiccup_threshold.py` | Behaviour at and around the `HICCUP_CYCLES` boundary. |

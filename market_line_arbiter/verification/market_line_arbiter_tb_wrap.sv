@@ -34,6 +34,7 @@ module market_line_arbiter_tb_wrap #(
     output logic [FEED_ID_W-1:0]           out_feed,
 
     output logic [FEED_ID_W-1:0]           fix_served_feed,
+    output logic [SEQ_W-1:0]               fix_served_seq,
     output logic                           fix_served_valid
 );
 
@@ -83,6 +84,7 @@ module market_line_arbiter_tb_wrap #(
         .out_beat_sum(out_beat_sum),
         .out_feed(out_feed),
         .fix_served_feed(fix_served_feed),
+        .fix_served_seq(fix_served_seq),
         .fix_served_valid(fix_served_valid)
     );
 

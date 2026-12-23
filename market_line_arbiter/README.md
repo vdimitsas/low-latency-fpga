@@ -40,7 +40,7 @@ cd sta && vivado -mode batch -source run.tcl
 ## Verification
 
 ```bash
-cd verification && make   # 32 tests
+cd verification && make   # 34 tests
 ```
 
 Directed tests cover mainstream serving, backpressure and the skid buffers, fix

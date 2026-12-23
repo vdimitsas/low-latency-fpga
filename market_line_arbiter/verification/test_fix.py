@@ -12,10 +12,12 @@
 # out_data) — both become visible at the SAME edge. So: drive
 # inputs, cross ONE real edge, then check both together.
 # ===============================================================
+import random
 import cocotb
 from cocotb.triggers import RisingEdge, ClockCycles, Timer, ReadOnly
-from arb_common import (NUM_FEEDS, FULL, HICCUP_CYCLES, reset_dut,
-                        drive_feeds, OutScoreboard)
+from arb_common import (NUM_FEEDS, FULL, HICCUP_CYCLES, PKT_LEN_LONG,
+                        PKT_LEN_SHORT, reset_dut, drive_feeds,
+                        OutScoreboard)
 
 
 async def _edge_sample(dut, sb):
@@ -43,12 +45,15 @@ async def test_fix_preferred_over_normal(dut):
         drive_feeds(dut, valid=(1 << f) | (1 << normal),
                     sop=(1 << f) | (1 << normal),
                     eop=(1 << f) | (1 << normal),
+                    seq_valid=(1 << f) | (1 << normal),
                     data=data, seq=seqs, fix_avail=(1 << f))
         await _edge_sample(dut, sb)
         assert int(dut.fix_served_valid.value) == 1, \
             f"feed {f}: expected fix_served_valid=1"
         assert int(dut.fix_served_feed.value) == f, \
             f"feed {f}: fix_served_feed={int(dut.fix_served_feed.value)}"
+        assert int(dut.fix_served_seq.value) == 100 + f, \
+            f"feed {f}: fix_served_seq={int(dut.fix_served_seq.value)}"
         assert sb.got and sb.got[0]["data"] == 0x1F00 and \
                sb.got[0]["feed"] == f, \
             f"feed {f}: fix beat should be served first, got {sb.got}"
@@ -70,7 +75,7 @@ async def test_multiple_fixes_lowest_fix_wins(dut):
         sb = OutScoreboard(dut)
         data = [0x2000 + i for i in range(NUM_FEEDS)]
         seqs = [200 + i for i in range(NUM_FEEDS)]
-        drive_feeds(dut, valid=mask, sop=mask, eop=mask,
+        drive_feeds(dut, valid=mask, sop=mask, eop=mask, seq_valid=mask,
                     data=data, seq=seqs, fix_avail=mask)
         await _edge_sample(dut, sb)
         assert int(dut.fix_served_valid.value) == 1, \
@@ -78,6 +83,9 @@ async def test_multiple_fixes_lowest_fix_wins(dut):
         assert int(dut.fix_served_feed.value) == winner, \
             f"feeds {feeds}: got {int(dut.fix_served_feed.value)}, " \
             f"expected {winner}"
+        assert int(dut.fix_served_seq.value) == 200 + winner, \
+            f"feeds {feeds}: fix_served_seq={int(dut.fix_served_seq.value)}, " \
+            f"expected {200 + winner}"
         assert sb.got and sb.got[0]["feed"] == winner, \
             f"feeds {feeds}: served beat from {sb.got[0]['feed']}"
         drive_feeds(dut, valid=0)
@@ -103,11 +111,15 @@ async def test_fix_beats_lower_normal(dut):
         drive_feeds(dut, valid=(1 << normal_low) | (1 << fix_high),
                     sop=(1 << normal_low) | (1 << fix_high),
                     eop=(1 << normal_low) | (1 << fix_high),
+                    seq_valid=(1 << normal_low) | (1 << fix_high),
                     data=data, seq=seqs, fix_avail=(1 << fix_high))
         await _edge_sample(dut, sb)
         assert int(dut.fix_served_valid.value) == 1 and \
                int(dut.fix_served_feed.value) == fix_high, \
             f"n={normal_low} fix={fix_high}: fix should win immediately"
+        assert int(dut.fix_served_seq.value) == 301, \
+            f"n={normal_low} fix={fix_high}: " \
+            f"fix_served_seq={int(dut.fix_served_seq.value)}"
         assert sb.got and sb.got[0]["feed"] == fix_high, \
             f"n={normal_low} fix={fix_high}: fix beat should be served " \
             f"first, got {sb.got}"
@@ -144,14 +156,16 @@ async def test_mid_packet_immunity(dut):
             valid_mask = (1 << held)
             sop_mask   = (sop << held)
             eop_mask   = (eop << held)
+            seq_valid_mask = 0
             if k == 1:
                 data[fixf] = 0x4F00
                 valid_mask |= (1 << fixf)
                 sop_mask   |= (1 << fixf)
                 eop_mask   |= (1 << fixf)
+                seq_valid_mask |= (1 << fixf)
             drive_feeds(dut,
                         valid=valid_mask, sop=sop_mask, eop=eop_mask,
-                        data=data, seq=seqs,
+                        data=data, seq=seqs, seq_valid=seq_valid_mask,
                         fix_avail=(1 << fixf) if k >= 1 else 0)
             await _edge_sample(dut, sb)
             exp.append(dict(data=0x4000 + k, seq=400 + held,
@@ -168,9 +182,107 @@ async def test_mid_packet_immunity(dut):
         assert int(dut.fix_served_valid.value) == 1 and \
                int(dut.fix_served_feed.value) == fixf, \
             f"held {held}: fix should win right after held's own EOP"
+        assert int(dut.fix_served_seq.value) == 410 + held, \
+            f"held {held}: fix_served_seq={int(dut.fix_served_seq.value)}"
         exp.append(dict(data=0x4F00, seq=410 + held, sop=1, eop=1,
                         feed=fixf))
         drive_feeds(dut, valid=0)
         await _edge_sample(dut, sb)
         sb.expect(exp)
         dut._log.info(f"held {held}: immune mid-packet, fix at EOP OK")
+
+
+# 5) fix_valid_on_seq_beat — a fix packet whose sequence ID arrives on
+#    one of its beats. Beats before it still carry the previous packet's
+#    sequence ID. fix_served_valid stays low on every beat except the
+#    one that carries the sequence ID, and fires there with that ID.
+@cocotb.test()
+async def test_fix_valid_on_seq_beat(dut):
+    cases = []
+    for seq_beat in range(PKT_LEN_LONG):
+        cases.append((PKT_LEN_LONG, seq_beat))
+    rand_len = random.randint(2, 8)
+    cases.append((rand_len, random.randint(0, rand_len - 1)))
+
+    for f in range(NUM_FEEDS):
+        for n_beats, seq_beat in cases:
+            await reset_dut(dut)
+            sb = OutScoreboard(dut)
+            old_seq = 499
+            new_seq = 500 + f
+            for k in range(n_beats):
+                data = [0] * NUM_FEEDS
+                data[f] = 0x5000 + k
+                seqs = [0] * NUM_FEEDS
+                if k < seq_beat:
+                    seqs[f] = old_seq
+                else:
+                    seqs[f] = new_seq
+                sop = 1 if k == 0 else 0
+                eop = 1 if k == n_beats - 1 else 0
+                seq_valid = 1 if k == seq_beat else 0
+                drive_feeds(dut, valid=(1 << f), sop=(sop << f),
+                            eop=(eop << f), data=data, seq=seqs,
+                            seq_valid=(seq_valid << f),
+                            fix_avail=(1 << f))
+                await _edge_sample(dut, sb)
+                fsv = int(dut.fix_served_valid.value)
+                if k == seq_beat:
+                    assert fsv == 1, \
+                        f"feed {f} len {n_beats} seq beat {seq_beat}: " \
+                        f"expected fix_served_valid=1 on beat {k}"
+                    assert int(dut.fix_served_feed.value) == f, \
+                        f"feed {f}: fix_served_feed=" \
+                        f"{int(dut.fix_served_feed.value)}"
+                    assert int(dut.fix_served_seq.value) == new_seq, \
+                        f"feed {f}: fix_served_seq=" \
+                        f"{int(dut.fix_served_seq.value)}, " \
+                        f"expected {new_seq}"
+                else:
+                    assert fsv == 0, \
+                        f"feed {f} len {n_beats} seq beat {seq_beat}: " \
+                        f"expected fix_served_valid=0 on beat {k}"
+            drive_feeds(dut, valid=0)
+            await _edge_sample(dut, sb)
+        dut._log.info(f"feed {f}: fix_served_valid only on the "
+                      f"sequence ID beat OK")
+
+
+# 6) older_packet_ahead_of_fix — the fix feed carries an older packet
+#    (41) ahead of the fix (42). fix_served_valid fires for both, each
+#    with its own sequence ID, in order. Telling them apart is left to
+#    FIX_TRACKER.
+@cocotb.test()
+async def test_older_packet_ahead_of_fix(dut):
+    for f in range(NUM_FEEDS):
+        for seq_beat in range(PKT_LEN_SHORT):
+            await reset_dut(dut)
+            sb = OutScoreboard(dut)
+            reported = []
+            for seq_id in [41, 42]:
+                for k in range(PKT_LEN_SHORT):
+                    data = [0] * NUM_FEEDS
+                    data[f] = (seq_id << 8) + k
+                    seqs = [0] * NUM_FEEDS
+                    if k < seq_beat:
+                        seqs[f] = seq_id - 1
+                    else:
+                        seqs[f] = seq_id
+                    sop = 1 if k == 0 else 0
+                    eop = 1 if k == PKT_LEN_SHORT - 1 else 0
+                    seq_valid = 1 if k == seq_beat else 0
+                    drive_feeds(dut, valid=(1 << f), sop=(sop << f),
+                                eop=(eop << f), data=data, seq=seqs,
+                                seq_valid=(seq_valid << f),
+                                fix_avail=(1 << f))
+                    await _edge_sample(dut, sb)
+                    if int(dut.fix_served_valid.value):
+                        reported.append((int(dut.fix_served_feed.value),
+                                         int(dut.fix_served_seq.value)))
+            drive_feeds(dut, valid=0)
+            await _edge_sample(dut, sb)
+            assert reported == [(f, 41), (f, 42)], \
+                f"feed {f} seq beat {seq_beat}: reported {reported}, " \
+                f"expected [({f}, 41), ({f}, 42)]"
+        dut._log.info(f"feed {f}: older packet and fix reported in "
+                      f"order with their own sequence IDs OK")

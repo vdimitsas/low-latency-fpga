@@ -30,6 +30,7 @@ module market_line_arbiter #(
     output logic [18:0]          out_beat_sum,
     output logic [FEED_ID_W-1:0] out_feed,
     output logic [FEED_ID_W-1:0] fix_served_feed,
+    output logic [SEQ_W-1:0]     fix_served_seq,
     output logic                 fix_served_valid
 );
 
@@ -106,14 +107,13 @@ always_comb begin : sel_input_mux
     end
 end
 
-// ---- serve_mux: sticky HOLDS the parked feed through the entire
-//      confirm cycle (so invalidate_feed's live check still matches
-//      serve_feed and fires correctly, and the dead chunk's "no
-//      data" state correctly passes through as this feed's own
-//      beat). Only releases the CYCLE AFTER a confirmed giveup —
-//      via invalidate_feed_q — and only if that feed is STILL
-//      empty then. Else: fix preference, else lowest-index feed
-//      with data. ----
+// serve_mux picks the feed to serve. sticky keeps the current feed until
+// its EOP so the output does not switch feeds inside a packet. A feed that
+// was given up is released one cycle after invalidate_feed, through
+// invalidate_feed_q, if it still has no data. invalidate_feed itself
+// depends on serve_feed, so reading it here would make a combinational loop.
+// When not sticky, a feed with fix_avail goes first, then the lowest index
+// feed with data.
 always_comb begin : serve_mux
     automatic logic sticky;
     automatic logic picked;
@@ -140,9 +140,8 @@ always_comb begin : serve_mux
     serve_valid_c = |(serve_feed & sel_input_valid);
     serve_sop_c   = |(serve_feed & sel_input_sop);
     serve_eop_c   = |(serve_feed & sel_input_eop);
-    // OR-reduction instead of sequential priority chain — flattens
-    // the mux from 4 LUT levels down to ~2, since it no longer
-    // depends on evaluation order (serve_feed is always one-hot)
+    // AND-OR of every feed with serve_feed. serve_feed is one-hot, so only
+    // the served feed is non-zero.
     serve_seq_valid_c = |(serve_feed & sel_input_seq_valid);
     serve_seq_c  = '0;
     serve_data_c = '0;
@@ -307,9 +306,12 @@ always_comb begin : output_drive
         if (serve_feed_q[i]) out_feed = FEED_ID_W'(i);
 end
 
+// fix_served_valid fires only on the beat that carries the sequence ID,
+// so fix_served_seq holds the sequence ID of the packet being served.
 always_comb begin : sel_drive
     fix_served_feed  = out_feed;
-    fix_served_valid = serve_valid_q && |(serve_feed_q & fix_avail);
+    fix_served_seq   = out_seq;
+    fix_served_valid = serve_valid_q && |(serve_feed_q & fix_avail) && serve_seq_valid_q;
 end
 
 endmodule

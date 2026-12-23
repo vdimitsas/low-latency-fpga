@@ -56,7 +56,8 @@ async def test_fix_wins_one_cycle_after_confirmed_giveup(dut):
         seqs = [0] * NUM_FEEDS
         seqs[g] = 110 + f
         drive_feeds(dut, valid=(1 << g), sop=(1 << g), eop=(1 << g),
-                    data=data, seq=seqs, fix_avail=(1 << g))
+                    data=data, seq=seqs, seq_valid=(1 << g),
+                    fix_avail=(1 << g))
         await _edge_sample(dut, sb)
 
         drive_feeds(dut, valid=0, fix_avail=(1 << g))
@@ -64,6 +65,9 @@ async def test_fix_wins_one_cycle_after_confirmed_giveup(dut):
         assert int(dut.fix_served_valid.value) == 1 and \
                int(dut.fix_served_feed.value) == g, \
             f"feed {f}: fix on {g} should win after release"
+        assert int(dut.fix_served_seq.value) == 110 + f, \
+            f"feed {f}: fix_served_seq={int(dut.fix_served_seq.value)}, " \
+            f"expected {110 + f}"
 
         served = [b for b in sb.got if b["feed"] == g]
         assert served and served[0]["data"] == 0x1F00, \
@@ -208,7 +212,7 @@ async def test_multiple_fixes_after_giveup(dut):
             data[k] = 0x4F00 + k
             seqs[k] = 410 + k
         drive_feeds(dut, valid=mask, sop=mask, eop=mask,
-                    data=data, seq=seqs, fix_avail=mask)
+                    data=data, seq=seqs, seq_valid=mask, fix_avail=mask)
         await _edge_sample(dut, sb)
 
         drive_feeds(dut, valid=0, fix_avail=mask)
@@ -217,6 +221,9 @@ async def test_multiple_fixes_after_giveup(dut):
                int(dut.fix_served_feed.value) == winner, \
             f"feed {f}: expected lowest fix {winner} to win after " \
             f"giveup, got {int(dut.fix_served_feed.value)}"
+        assert int(dut.fix_served_seq.value) == 410 + winner, \
+            f"feed {f}: fix_served_seq={int(dut.fix_served_seq.value)}, " \
+            f"expected {410 + winner}"
 
         served = [b for b in sb.got if b["feed"] == winner]
         assert served, \

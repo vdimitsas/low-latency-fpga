@@ -347,8 +347,10 @@ class Golden:
         out_feed  = encode(self.serve_feed_q)
 
         fix_served_feed  = out_feed
+        fix_served_seq   = out_seq
         fix_served_valid = 1 if (self.serve_valid_q and
-                                 (self.serve_feed_q & s.fix_avail)) else 0
+                                 (self.serve_feed_q & s.fix_avail) and
+                                 self.serve_seq_valid_q) else 0
 
         # ---- stash next-state for commit() ----
         self._nxt = dict(
@@ -380,6 +382,7 @@ class Golden:
             out_sop=out_sop, out_eop=out_eop, out_feed=out_feed,
             fix_served_valid=fix_served_valid,
             fix_served_feed=fix_served_feed,
+            fix_served_seq=fix_served_seq,
         )
 
     def commit(self):
@@ -448,6 +451,7 @@ async def test_random_full_golden(dut):
             out_feed=int(dut.out_feed.value),
             fix_served_valid=int(dut.fix_served_valid.value),
             fix_served_feed=int(dut.fix_served_feed.value),
+            fix_served_seq=int(dut.fix_served_seq.value),
         )
 
         keys = ["in_ready", "invalidate_feed", "fix_served_valid"]
@@ -459,6 +463,7 @@ async def test_random_full_golden(dut):
             keys += ["out_valid"]
         if exp["fix_served_valid"]:
             keys.append("fix_served_feed")
+            keys.append("fix_served_seq")
 
         bad = [k for k in keys if got[k] != exp[k]]
         if bad:
