@@ -70,7 +70,7 @@ FEED_BUFFER takes no completion feedback and holds no table of completed packets
 
 Latency through this stage is a range rather than a fixed number: minimum on the bypass path, and bounded above by FIFO depth and how long a feed waits to be served.
 
-MARKET_LINE_ARBITER picks which feed goes downstream, keeps that choice for the whole packet, and gives up on a feed that goes quiet in the middle of a packet for a parameterisable number of cycles. When it gives up, it sends an invalidate vector to FEED_BUFFER, one bit per feed, telling it to clear what is left of that packet so the leftover part is never sent on as a fragment. When FIX_TRACKER marks a feed as having a fix, the arbiter picks that feed first. It reports the feed and sequence ID of each packet it serves from it back to FIX_TRACKER.
+MARKET_LINE_ARBITER picks which feed goes downstream, keeps that choice for the whole packet, and gives up on a feed that goes quiet in the middle of a packet for a parameterisable number of cycles. When it gives up, it sends an invalidate vector to FEED_BUFFER, one bit per feed, telling it to clear what is left of that packet so the leftover part is never sent on as a fragment. When FIX_TRACKER marks a feed as having a fix, the arbiter picks that feed first. FIX_TRACKER reads the sequence ID of every packet the arbiter serves.
 
 CHECKSUM adds the beat sums of the served packet into a 26-bit total and hands it to DEDUP_EGRESS with the EOP beat. A UDP checksum field of 0x0000 means the sender did not compute one, and CHECKSUM flags the packet so that the check is skipped.
 
@@ -180,7 +180,7 @@ Integration. Once several stages exist, they will be verified together end to en
 
 8. Future work
 
-Remaining stages. FIX_TRACKER and TIMER are specified but not implemented. Each will be built the same way as the stages already done: designed, verified against a golden model, and timing closed on its own before integration. End to end verification of the assembled pipeline follows after that.
+Remaining stages. TIMER is specified but not implemented. It will be built the same way as the stages already done: designed, verified against a golden model, and timing closed on its own before integration. CHECKSUM and FIX_TRACKER still need their block level verification. End to end verification of the assembled pipeline follows after that.
 
 Feed count coverage. The verification suites currently run at four feeds. Running them across other values is needed before the design can be called parameterisable in feed count.
 

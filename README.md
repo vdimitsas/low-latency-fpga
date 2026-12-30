@@ -18,7 +18,7 @@ is wired together.
 | `market_line_arbiter` | Implemented, verified, timing closed | +0.230 ns |
 | `checksum` | Implemented, timing closed | +0.989 ns |
 | `dedup_egress` | Implemented, verified, timing closed | +0.050 ns |
-| `fix_tracker` | Planned | |
+| `fix_tracker` | Implemented, timing closed | +0.061 ns |
 | `timer` | Planned | |
 
 All figures are post synthesis on a Xilinx Kintex-7 `xc7k160tffg676-3`. Each
@@ -38,6 +38,7 @@ udp_parser/
 ├── market_line_arbiter/  # redundant feed arbitration
 ├── checksum/             # checksum total of the served packet
 ├── dedup_egress/         # checksum check and duplicate removal, at the tail of the pipeline
+├── fix_tracker/          # hints to the arbiter about which feeds contain a fix
 ├── LICENSE
 └── README.md
 ```
